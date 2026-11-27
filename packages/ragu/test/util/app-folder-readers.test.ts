@@ -27,6 +27,8 @@ const ALLOWED: Record<string, string> = {
   "util/src/app-folder.ts": "rule B itself",
   "ragu/src/migrate/migrate.ts":
     "ragu migrate renames the nikcli folders to ragu, and its mark (migrated-from-nikcli.json) says where a folder came from: it names the old folder because moving it is its job",
+  "ragu/src/migrate/home.ts":
+    "ragu migrate copies ~/.nikcli to ~/.ragu, and the installers do the same: it names the old folder because copying it is its job",
   "ragu/src/project/project.ts": "the project id cached in .git/nikcli: inside the repository's own .git, not a user folder",
   "ragu/src/tool/plugin.txt": "text the model reads: the prompt commit",
   "ragu/src/installation/index.ts":

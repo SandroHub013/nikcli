@@ -17,16 +17,30 @@ import { ProjectRepo } from "./repo"
 export namespace Project {
   const log = Log.create({ service: "project" })
 
+  /**
+   * The project id is kept in `.git/ragu`; `.git/nikcli` is what a ragu of before the rename wrote, and it is read as a
+   * fallback, forever: the id is not always recomputed the same when the file is gone (an origin added after it was
+   * cached gives another id), so a repo that has only the old file must keep what it says. It is never deleted: it is
+   * inside the user's own repository. An id found only in the old file is written to the new one too.
+   */
+  const ID_FILES = ["ragu", "nikcli"] as const
+
   async function readCachedID(gitDir?: string) {
     if (!gitDir) return undefined
 
     const stat = await fs.stat(gitDir).catch(() => undefined)
     if (!stat?.isDirectory()) return undefined
 
-    return Bun.file(path.join(gitDir, "nikcli"))
-      .text()
-      .then((x) => x.trim())
-      .catch(() => undefined)
+    for (const name of ID_FILES) {
+      const id = await Bun.file(path.join(gitDir, name))
+        .text()
+        .then((x) => x.trim())
+        .catch(() => undefined)
+      if (!id) continue
+      if (name !== ID_FILES[0]) await writeCachedID(gitDir, id).catch(() => undefined)
+      return id
+    }
+    return undefined
   }
 
   async function writeCachedID(gitDir: string | undefined, id: string) {
@@ -35,7 +49,7 @@ export namespace Project {
     const stat = await fs.stat(gitDir).catch(() => undefined)
     if (!stat?.isDirectory()) return
 
-    await Bun.file(path.join(gitDir, "nikcli"))
+    await Bun.file(path.join(gitDir, ID_FILES[0]))
       .write(id)
       .catch(() => undefined)
   }
