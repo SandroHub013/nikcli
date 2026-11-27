@@ -1,0 +1,161 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import fs from "fs"
+import os from "os"
+import path from "path"
+import { Migrate } from "../../src/migrate/migrate"
+
+/*
+ * N2 (branch ragu/migrate-casa): `ragu migrate --apply` copies ~/.nikcli to ~/.ragu, because ragu reads only the
+ * ragu one when both exist. A copy, never a move; `bin` is the installer's and `node_modules` is rebuilt by ragu
+ * (`Config.needsInstall`), so neither is copied; what ~/.ragu has already is kept. A dry run names the entries and
+ * never prints what is in a file. Every test runs on a fake home under the temp folder: never the user's.
+ */
+const made: string[] = []
+afterAll(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+const OLD_HOME: Record<string, string> = {
+  "themes/mine.json": '{"name":"mine"}',
+  "habits.md": "- tabs, secret-habit-text\n",
+  "remote-sessions/s1.json": "{}",
+  "package.json": '{"dependencies":{"@nikcli-ai/plugin":"1.0.0"}}',
+  "bun.lock": "lock",
+  "node_modules/@nikcli-ai/plugin/index.js": "module.exports = 1",
+  "bin/ragu.exe": "old binary",
+}
+
+/** A fake Windows home with a ~/.nikcli and the four platform folders, all under the temp folder. */
+function machine(files: Record<string, string> = OLD_HOME) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ragu-migrate-home-")))
+  made.push(root)
+  const home = path.join(root, "home")
+  const roots: Migrate.Roots = {
+    data: path.join(root, "Local"),
+    cache: path.join(root, "Local", "Cache"),
+    config: path.join(root, "Roaming"),
+    state: path.join(root, "Local", "State"),
+    home,
+  }
+  fs.mkdirSync(home, { recursive: true })
+  for (const [file, text] of Object.entries(files)) {
+    const full = path.join(home, ".nikcli", file)
+    fs.mkdirSync(path.dirname(full), { recursive: true })
+    fs.writeFileSync(full, text)
+  }
+  return { root, home, roots }
+}
+
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const full = path.join(entry.parentPath, entry.name)
+    out[path.relative(dir, full).replaceAll("\\", "/")] = entry.isFile() ? fs.readFileSync(full, "latin1") : "<dir>"
+  }
+  return out
+}
+
+const quiet: Partial<Migrate.Deps> = { livePids: async () => [], processes: async () => [] }
+
+describe("where the home is", () => {
+  test("roots() carries the home folder it was given", () => {
+    expect(Migrate.roots({ LOCALAPPDATA: "C:/L", APPDATA: "C:/R" }, "win32", "C:/Users/u").home).toBe("C:/Users/u")
+    expect(Migrate.roots({}, "linux", "/home/u").home).toBe("/home/u")
+  })
+})
+
+describe("the dry run", () => {
+  test("names what it would copy and what it leaves, and changes nothing", async () => {
+    const { root, roots } = machine()
+    const before = tree(root)
+    const report = await Migrate.run({ roots, apply: false, deps: quiet })
+    expect(report.home?.status).toBe("copy")
+    expect(report.home?.from).toBe(path.join(roots.home!, ".nikcli"))
+    expect(report.home?.to).toBe(path.join(roots.home!, ".ragu"))
+    expect(report.home?.entries.sort()).toEqual(["bun.lock", "habits.md", "package.json", "remote-sessions", "themes"])
+    expect(report.home?.skipped.sort()).toEqual(["bin", "node_modules"])
+    // Names only: nothing of what a file holds is in the report.
+    expect(JSON.stringify(report)).not.toContain("secret-habit-text")
+    expect(tree(root)).toEqual(before)
+  })
+
+  test("no ~/.nikcli, or one that holds only bin: nothing to copy", async () => {
+    expect((await Migrate.run({ roots: machine({}).roots, apply: false, deps: quiet })).home?.status).toBe("none")
+    expect((await Migrate.run({ roots: machine({ "bin/ragu.exe": "x" }).roots, apply: false, deps: quiet })).home?.status).toBe("none")
+  })
+
+  test("~/.ragu there with everything already in it: done; with something missing: merge", async () => {
+    const { roots, home } = machine()
+    fs.cpSync(path.join(home, ".nikcli"), path.join(home, ".ragu"), { recursive: true })
+    fs.rmSync(path.join(home, ".ragu", "node_modules"), { recursive: true })
+    fs.rmSync(path.join(home, ".ragu", "bin"), { recursive: true })
+    expect((await Migrate.run({ roots, apply: false, deps: quiet })).home?.status).toBe("done")
+    fs.rmSync(path.join(home, ".ragu", "themes"), { recursive: true })
+    const merge = await Migrate.run({ roots, apply: false, deps: quiet })
+    expect([merge.home?.status, merge.home?.entries]).toEqual(["merge", ["themes"]])
+  })
+})
+
+describe("--apply", () => {
+  test("copies the entries to ~/.ragu, leaves bin and node_modules, and leaves ~/.nikcli as it was", async () => {
+    const { roots, home } = machine()
+    const before = tree(path.join(home, ".nikcli"))
+    const report = await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(report.blocked).toBeUndefined()
+    expect(report.home?.copied?.sort()).toEqual(["bun.lock", "habits.md", "package.json", "remote-sessions", "themes"])
+    const now = tree(path.join(home, ".ragu"))
+    expect(Object.keys(now).sort()).toEqual(
+      ["bun.lock", "habits.md", "package.json", "remote-sessions", "remote-sessions/s1.json", "themes", "themes/mine.json"].sort(),
+    )
+    expect(now["habits.md"]).toBe(before["habits.md"]!)
+    expect(tree(path.join(home, ".nikcli"))).toEqual(before)
+    // No half-made copy is left beside it.
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".ragu.copying"))).toEqual([])
+  })
+
+  test("what ~/.ragu has already is kept, and what it lacks is added", async () => {
+    const { roots, home } = machine()
+    fs.mkdirSync(path.join(home, ".ragu"))
+    fs.writeFileSync(path.join(home, ".ragu", "habits.md"), "- spaces\n")
+    const report = await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(report.home?.status).toBe("merge")
+    expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("- spaces\n")
+    expect(fs.readFileSync(path.join(home, ".ragu", "themes", "mine.json"), "utf8")).toBe('{"name":"mine"}')
+  })
+
+  test("a copy that fails leaves no ~/.ragu (it would hide ~/.nikcli), no leftover, and is said; the renames stay done", async () => {
+    const { roots, home } = machine({ ...OLD_HOME, "nikcli.json": "{}" })
+    fs.mkdirSync(path.join(roots.config, "nikcli"), { recursive: true })
+    const before = tree(path.join(home, ".nikcli"))
+    const copyDir = async () => {
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
+    }
+    const report = await Migrate.run({ roots, apply: true, deps: { ...quiet, copyDir } })
+    expect(report.moved).toContain("config")
+    expect(report.home?.status).toBe("copy")
+    expect(report.home?.copied).toBeUndefined()
+    expect(report.home?.error).toContain("ENOSPC")
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".ragu"))).toEqual([])
+    expect(tree(path.join(home, ".nikcli"))).toEqual(before)
+  })
+
+  test("a program running stops it before anything is copied", async () => {
+    const { roots, home } = machine()
+    const report = await Migrate.run({ roots, apply: true, deps: { ...quiet, processes: async () => [{ pid: 7, name: "ade-desktop.exe" }] } })
+    expect(report.blocked).toBeDefined()
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+  })
+})
+
+describe("--rollback", () => {
+  test("does not touch ~/.ragu: it is a copy, and ragu reads it", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    const copy = tree(path.join(home, ".ragu"))
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.home).toBeUndefined()
+    expect(tree(path.join(home, ".ragu"))).toEqual(copy)
+  })
+})

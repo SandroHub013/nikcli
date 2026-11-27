@@ -107,6 +107,23 @@ describe("ragu migrate, the command", () => {
     expect(fs.existsSync(path.join(local, "nikcli", "ragu.db"))).toBe(false)
   }, 120_000)
 
+  test("~/.nikcli is a line of its own: the entries named, never their contents, and --apply copies it to ~/.ragu", () => {
+    const { home } = fakeHome()
+    fs.mkdirSync(path.join(home, ".nikcli", "themes"), { recursive: true })
+    fs.mkdirSync(path.join(home, ".nikcli", "bin"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".nikcli", "habits.md"), "private habit text")
+    const dry = cli(home, [])
+    expect(dry.out).toMatch(/home\s+.*\.nikcli → .*\.ragu: will copy \((habits\.md, themes|themes, habits\.md); not copied: bin\)/)
+    expect(dry.out).not.toContain("private habit text")
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+
+    const applied = cli(home, ["--apply"])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/home\s+.*\.ragu: copied/)])
+    expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("private habit text")
+    expect(fs.existsSync(path.join(home, ".ragu", "bin"))).toBe(false)
+    expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
+  }, 120_000)
+
   test("--apply with ADE running stops, names it, and moves nothing", () => {
     const { home } = fakeHome()
     const before = print(home)

@@ -67,6 +67,7 @@ describe("where the folders are", () => {
       cache: path.join("C:/L", "Cache"),
       config: "C:/R",
       state: path.join("C:/L", "State"),
+      home: "C:/Users/u",
     })
   })
 
@@ -76,6 +77,7 @@ describe("where the folders are", () => {
       cache: path.join("/home/u", ".cache"),
       config: path.join("/home/u", ".config"),
       state: path.join("/home/u", ".local", "state"),
+      home: "/home/u",
     })
   })
 })

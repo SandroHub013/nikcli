@@ -211,9 +211,50 @@ done
 logo
 intro "Install"
 
-# TODO(ragu/migrate-casa, after the user decides where the CLI lives): the default moves from ~/.nikcli/bin to ~/.ragu/bin, and
-# the installer must first copy ~/.nikcli to ~/.ragu: ragu ignores a ~/.nikcli that has a ~/.ragu beside it. Until then it stays here.
-INSTALL_DIR=${RAGU_INSTALL_DIR:-$HOME/.nikcli/bin}
+INSTALL_DIR=${RAGU_INSTALL_DIR:-$HOME/.ragu/bin}
+
+# Ragu reads only ~/.ragu when both folders exist (rule B), so a ~/.ragu that held nothing but `bin` would hide the themes,
+# habits.md, remote sessions and plugin files of ~/.nikcli. Copy first, make `bin` after. A copy, never a move: a ragu that
+# is running from ~/.nikcli/bin keeps running. Not copied: `bin` (this installer's own) and `node_modules` (ragu installs
+# its plugin again when it is missing). What ~/.ragu has already is kept; what ~/.nikcli has and it has not is added.
+copy_old_home() {
+    local old="$HOME/.nikcli" new="$HOME/.ragu"
+    [ -d "$old" ] || return 0
+    local tmp="$HOME/.ragu.copying.$$" entry name copied=0
+    rm -rf "$tmp"
+    mkdir -p "$tmp" || return 1
+    shopt -s dotglob nullglob
+    for entry in "$old"/*; do
+        name=$(basename "$entry")
+        case "$name" in bin|node_modules) continue ;; esac
+        [ -e "$new/$name" ] && continue
+        if ! cp -R "$entry" "$tmp/$name"; then
+            shopt -u dotglob nullglob
+            rm -rf "$tmp"
+            return 1
+        fi
+        copied=1
+    done
+    if [ ! -e "$new" ]; then
+        mv "$tmp" "$new" || { shopt -u dotglob nullglob; rm -rf "$tmp"; return 1; }
+    else
+        for entry in "$tmp"/*; do
+            mv "$entry" "$new/$(basename "$entry")" || { shopt -u dotglob nullglob; return 1; }
+        done
+        rmdir "$tmp" 2>/dev/null || true
+    fi
+    shopt -u dotglob nullglob
+    if [ "$copied" = 1 ]; then step "Copied ${DIM}~/.nikcli${NC} to ${DIM}~/.ragu${NC} (the old folder stays)"; fi
+    return 0
+}
+
+if [ -z "${RAGU_INSTALL_DIR:-}" ]; then
+    if ! copy_old_home; then
+        warn "Could not copy ~/.nikcli to ~/.ragu: nothing was installed. Set RAGU_INSTALL_DIR to install somewhere else."
+        outro "Aborted"
+        exit 1
+    fi
+fi
 mkdir -p "$INSTALL_DIR"
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -574,7 +615,7 @@ $current = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($null -eq $current) { $current = "" }
 $parts = $current -split ";" | Where-Object { $_ -ne "" }
 if ($parts -notcontains $dir) {
-  [Environment]::SetEnvironmentVariable("Path", (($parts + $dir) -join ";"), "User")
+  [Environment]::SetEnvironmentVariable("Path", ((@($dir) + $parts) -join ";"), "User")
   Write-Output "added"
 } else {
   Write-Output "present"

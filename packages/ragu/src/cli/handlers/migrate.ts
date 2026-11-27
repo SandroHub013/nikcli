@@ -52,6 +52,13 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     const say = report.moved.includes("db") ? "moved" : db.status === "move" && apply ? "not moved" : SAY[db.status]
     out(`  ${db.kind.padEnd(7)} ${db.from} → ${db.to}: ${say}`)
   }
+  const home = report.home
+  if (home && home.status !== "none") {
+    const names = home.entries.length ? home.entries.join(", ") : "nothing missing"
+    const left = home.skipped.length ? `; not copied: ${home.skipped.join(", ")}` : ""
+    const say = home.copied ? "copied" : home.error ? "NOT copied" : home.status === "done" ? "already there" : "will copy"
+    out(`  ${home.kind.padEnd(7)} ${home.from} → ${home.to}: ${say} (${names}${left})`)
+  }
   for (const warning of report.warnings) out(`note: ${warning}`)
   if (report.backup)
     out(`  backup of auth.json and the configs: ${report.backup} (it holds secrets: delete it once you have checked)`)
@@ -68,7 +75,8 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     if (failed) process.exit(1)
     return
   }
-  if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move"))
+  const homeTodo = report.home?.status === "copy" || report.home?.status === "merge"
+  if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move" || homeTodo))
     out(`run it again with --apply to ${back ? "rename them back" : "move them"}; undo with: ragu migrate --rollback --apply`)
   if (report.applied && !back) out("done. To undo: ragu migrate --rollback --apply")
 })

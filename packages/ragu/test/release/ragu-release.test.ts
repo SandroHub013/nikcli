@@ -222,11 +222,14 @@ describe("the installers", () => {
     expect(run.stdout.toString()).toContain("still here Continue")
   })
 
-  test("the folder is still ~/.nikcli/bin: moving it is the migration branch's, after a user decision", () => {
-    expect(ps1).toContain('Join-Path $HOME ".nikcli\\bin"')
-    expect(sh).toContain("$HOME/.nikcli/bin")
-    expect(ps1).toContain("TODO(ragu/migrate-casa")
-    expect(sh).toContain("TODO(ragu/migrate-casa")
+  test("the folder is ~/.ragu/bin, with the copy of ~/.nikcli before it (installer-home.test.ts runs it)", () => {
+    expect(ps1).toContain('Join-Path $HOME ".ragu\\bin"')
+    expect(sh).toContain("$HOME/.ragu/bin")
+    expect(ps1).not.toContain("TODO(ragu/migrate-casa")
+    expect(sh).not.toContain("TODO(ragu/migrate-casa")
+    // The new folder goes on the PATH before an older one, and the old one is left to the user.
+    expect(ps1).toContain("(@($installDir) + $parts)")
+    expect(sh).toContain("(@($dir) + $parts)")
   })
 
   test("a running ragu.exe is still swapped by renaming it aside", () => {

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite"
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { MigrateHome } from "./home"
 
 /**
  * `ragu migrate`: renames a user's nikcli folders (data, cache, config, state) to ragu, once. Until it runs,
@@ -24,7 +25,9 @@ import path from "path"
  *   wherever that is by then, after the folders and under the same checks; a mark (`DB_MARK`) makes `--rollback`
  *   rename back only a file this migrate renamed. Both names there: left alone and said. Ragu reads `ragu.db`
  *   if it exists, else `nikcli.db` (`Database.path`).
- * - `~/.nikcli` stays: its `bin/` is the installed CLI on the PATH; the installer's brief moves it.
+ * - `~/.nikcli` is copied to `~/.ragu` (`MigrateHome`), after the renames, never moved: its `bin/` is the installed
+ *   CLI on the PATH, and the installer puts the new one in `~/.ragu/bin` (copying the same entries first).
+ *   `--rollback` leaves `~/.ragu` alone: it is a copy, and ragu reads it.
  *
  * Undo: `ragu migrate --rollback` (a dry run) and `ragu migrate --rollback --apply` rename back every folder
  * migrate moved, found by its mark; a ragu folder without it is not touched.
@@ -34,7 +37,10 @@ export namespace Migrate {
   export const KINDS: readonly Kind[] = ["data", "cache", "config", "state"]
 
   /** The parent of each folder: where `nikcli` and `ragu` sit side by side. */
-  export type Roots = Record<Kind, string>
+  export type Roots = Record<Kind, string> & {
+    /** The user's home: `~/.nikcli` is copied to `~/.ragu` there. */
+    readonly home?: string
+  }
 
   export type Status = "move" | "done" | "both" | "none" | "unmarked"
   /** What a rename moves: one of the folders, or a file of the database (`nikcli.db`, `-wal`, `-shm`). */
@@ -71,6 +77,8 @@ export namespace Migrate {
     readonly steps: Step[]
     /** The database file, inside the data folder (a step apart: it is a file, and it is renamed after the folders). */
     readonly database?: DbStep
+    /** `~/.nikcli` to `~/.ragu`: a copy, after the renames; a step apart because it is not a rename. */
+    readonly home?: MigrateHome.Plan
     readonly applied: boolean
     /** The folders and the database under their new name when it returned; after a stop, those it could not put back. */
     readonly moved: MoveKind[]
@@ -92,6 +100,8 @@ export namespace Migrate {
     /** Every running process; `undefined` when they cannot be listed. */
     processes(): Promise<Process[] | undefined>
     rename(from: string, to: string): Promise<void>
+    /** Copies a file or a folder with all it holds (`~/.nikcli` entries to `~/.ragu`). */
+    copyDir(from: string, to: string): Promise<void>
     isAlive(pid: number): boolean
     now(): Date
   }
@@ -126,6 +136,7 @@ export namespace Migrate {
         cache: path.join(local, "Cache"),
         config: env["APPDATA"] || path.join(home, "AppData", "Roaming"),
         state: path.join(local, "State"),
+        home,
       }
     }
     return {
@@ -133,6 +144,7 @@ export namespace Migrate {
       cache: env["XDG_CACHE_HOME"] || path.join(home, ".cache"),
       config: env["XDG_CONFIG_HOME"] || path.join(home, ".config"),
       state: env["XDG_STATE_HOME"] || path.join(home, ".local", "state"),
+      home,
     }
   }
 
@@ -226,6 +238,7 @@ export namespace Migrate {
       livePids: async (files) => openers(files),
       processes: async () => listProcesses(),
       rename: (from, to) => fs.promises.rename(from, to),
+      copyDir: (from, to) => fs.promises.cp(from, to, { recursive: true, errorOnExist: true }),
       isAlive: (pid) => {
         try {
           process.kill(pid, 0)
@@ -451,15 +464,17 @@ export namespace Migrate {
     const warnings = [OLD_PROGRAMS]
     const steps = forward(input.roots)
     const database = databaseForward(steps)
+    const home = input.roots.home ? MigrateHome.plan(input.roots.home) : undefined
+    const homeTodo = home?.status === "copy" || home?.status === "merge"
     const moves = steps.filter((step) => step.status === "move")
     const check = liveCheck(input.roots, deps)
     const blocked = await check()
-    if (blocked) return { steps, database, applied: false, moved: [], blocked, warnings }
-    if (!input.apply || (moves.length === 0 && database.status !== "move"))
-      return { steps, database, applied: false, moved: [], warnings }
+    if (blocked) return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], blocked, warnings }
+    if (!input.apply || (moves.length === 0 && database.status !== "move" && !homeTodo))
+      return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], warnings }
 
     const busy = checkpoint(database.from)
-    if (busy) return { steps, database, applied: false, moved: [], blocked: { reason: busy }, warnings }
+    if (busy) return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], blocked: { reason: busy }, warnings }
     // The backup is of what the folders' rename carries along: with only the database to rename there is none.
     const saved = moves.length > 0 ? backup(input.roots, steps, deps.now()) : undefined
     const dbMark = path.join(path.dirname(database.to), DB_MARK)
@@ -477,6 +492,7 @@ export namespace Migrate {
       return {
         steps,
         database,
+        ...(home ? { home } : {}),
         applied: false,
         moved: kinds(result.moved),
         blocked: result.blocked,
@@ -484,7 +500,20 @@ export namespace Migrate {
         ...(backupAt ? { backup: backupAt } : {}),
         warnings,
       }
-    return { steps, database, applied: true, moved: kinds(result.moved), ...(backupAt ? { backup: backupAt } : {}), warnings }
+    // The copy of ~/.nikcli comes last: a rename that failed and was undone leaves no ~/.ragu, and a copy that fails
+    // leaves the renames done (they are the user's data, safe) and ~/.ragu not made, so nothing is hidden.
+    const copied = home && homeTodo ? await MigrateHome.copy(home, deps.copyDir) : home
+    if (copied?.error)
+      warnings.push(`${copied.from} was not copied to ${copied.to}: ${copied.error}. ${copied.to} was not made, so ${copied.from} is still the one ragu reads: run migrate again once the cause is gone.`)
+    return {
+      steps,
+      database,
+      ...(copied ? { home: copied } : {}),
+      applied: true,
+      moved: kinds(result.moved),
+      ...(backupAt ? { backup: backupAt } : {}),
+      warnings,
+    }
   }
 
   export async function rollback(input: { roots: Roots; apply: boolean; deps?: Partial<Deps> }): Promise<Report> {

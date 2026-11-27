@@ -81,7 +81,9 @@ ragu
 
 From a clone, run `./install` (macOS / Linux) or `.\install.ps1` (Windows) instead.
 
-The install location can be overridden with `RAGU_INSTALL_DIR`; it defaults to `~/.nikcli/bin` on every platform.
+The install location can be overridden with `RAGU_INSTALL_DIR`; it defaults to `~/.ragu/bin` on every platform. Before it makes that folder, the installer copies `~/.nikcli`
+(themes, `habits.md`, remote sessions, plugin files) to `~/.ragu` and leaves the old folder as it was; the new `bin`
+goes on the PATH before an older `~/.nikcli/bin`, which stays until you delete it.
 Both installers read `RAGU_VERSION` to pin a version; the PowerShell one also reads
 `RAGU_NO_PATH=1` to leave the user PATH alone, and `RAGU_ARCHIVE` to install from an archive already on the disk
 (nothing is downloaded). The bash installer also takes `--version`, `--binary <path>` and `--no-modify-path`.
