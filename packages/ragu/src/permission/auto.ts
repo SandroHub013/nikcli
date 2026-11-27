@@ -89,10 +89,10 @@ export namespace AutoMode {
 
   /**
    * Sub-trees of a protected directory that ragu itself writes to: in the dot folder in use only (rule B,
-   * `app-folder.ts`), the old name when no worktree says which. Opening `.ragu/plans` in a project that has only
+   * `app-folder.ts`), the ragu name when no worktree says which. Opening `.ragu/plans` in a project that has only
    * `.nikcli` would let the model create `.ragu`, and from the next load rule B would drop `.nikcli` with its denials.
    */
-  export function protectedExceptions(dotFolderInUse: string = DOT_FOLDERS[DOT_FOLDERS.length - 1]!) {
+  export function protectedExceptions(dotFolderInUse: string = DOT_FOLDERS[0]!) {
     return [`${dotFolderInUse}/.worktrees`, `${dotFolderInUse}/plans`, ".claude/worktrees"]
   }
 

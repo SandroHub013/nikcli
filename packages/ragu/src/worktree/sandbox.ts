@@ -46,7 +46,7 @@ export namespace RunSandbox {
    * drops a self-ignoring `.gitignore` in that root, so the sandboxes never
    * show up in the parent repo's `git status`.
    */
-  export const ROOT = path.join(DOT_FOLDERS[DOT_FOLDERS.length - 1]!, ".worktrees")
+  export const ROOT = path.join(DOT_FOLDERS[0]!, ".worktrees")
 
   /** `.ragu/.worktrees` when the project has a `.ragu`, else ROOT (rule B, `app-folder.ts`). */
   export function rootFor(hostDirectory: string) {
