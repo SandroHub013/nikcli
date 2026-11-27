@@ -64,7 +64,7 @@ describe("deferred Windows swap (install.ps1)", () => {
     // The expected version is therefore baked into the helper script at
     // build time via a quoted interpolation, instead of being passed via
     // -Environment / $env:RAGU_VERSION.
-    expect(ps1).toContain("$quotedVersion = $version.Replace(")
+    expect(ps1).toContain("$version.Replace(")
     expect(ps1).not.toContain("-Environment @{ RAGU_VERSION = $env:RAGU_VERSION }")
   })
 })

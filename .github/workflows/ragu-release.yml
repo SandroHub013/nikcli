@@ -44,7 +44,8 @@ env:
 
 jobs:
   draft:
-    if: github.repository == 'SandroHub013/nikcli'
+    # Only from feat/ade: `gh workflow run --ref <branch>` would publish ragu-latest built from that branch.
+    if: github.repository == 'SandroHub013/nikcli' && github.ref == 'refs/heads/feat/ade'
     runs-on: ubuntu-latest
     steps:
       - name: Version
@@ -62,15 +63,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+          # Only «release not found» means there is no release: any other failure (network, rate limit) stops here, or a second
+          # draft with the same tag could be made.
+          if DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>&1)"; then
             if [ "$DRAFT" != "true" ]; then
               echo "release $TAG is already public: a published version is never rebuilt"
               exit 1
             fi
-            echo "draft $TAG already exists; builds will upload into it"
+            # The tag is created at publish, on the draft's target commit: after a re-run at another commit it must follow it,
+            # or the tag would point at a commit that was not the one built.
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+            echo "draft $TAG already exists; its target is now $GITHUB_SHA and builds will upload into it"
             exit 0
           fi
+          case "$DRAFT" in
+            *"release not found"*) ;;
+            *) echo "could not read release $TAG: $DRAFT"; exit 1 ;;
+          esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --latest=false --target "$GITHUB_SHA" \
             --title "Ragu Code $VERSION" --notes "Ragu Code CLI $VERSION. Install: see README.md (install.ps1 on Windows, install on macOS and Linux)."
 
@@ -92,6 +101,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The write token stays out of .git/config while `bun install` and the build run.
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-bun
 
@@ -157,6 +169,11 @@ jobs:
     # Only when every target has built (`needs` asks for success of all of them).
     needs: build
     if: github.repository == 'SandroHub013/nikcli'
+    # One run at a time may write ragu-latest, whatever its version: two releases started together would otherwise
+    # decide latest.txt by whichever finishes last.
+    concurrency:
+      group: ragu-latest
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Checksums
@@ -186,8 +203,11 @@ jobs:
           set -euo pipefail
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
 
-      # The fixed release the installers read. Created once, as a prerelease that is not `latest`, like `ade-updater`; the
-      # assets are replaced in place, and `latest.txt` goes last so it never names a version whose archives are not all there.
+      # The fixed release the installers read. Created once, as a prerelease that is not `latest`, like `ade-updater`. It holds
+      # latest.txt and nothing else: the installers read the version from it and download the archives from ragu-v<version>,
+      # which is public, complete and never rebuilt. (An archive replaced here would answer 404 for a moment, and a step cut
+      # short would leave old and new archives side by side.) latest.txt goes after the publish, so it never names a draft,
+      # and it never moves to a lower version: a typo like 1.43.1 for 1.431.1 would "update" every user backwards.
       - name: Fixed release ragu-latest
         shell: bash
         env:
@@ -199,6 +219,13 @@ jobs:
               --title "Ragu Code CLI, newest" --notes "The newest Ragu Code CLI archives, at fixed addresses for install.ps1 and install. Not a release: see the ragu-v* releases."
           fi
           cd assets
-          gh release upload ragu-latest ragu-code-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-          printf '%s\n' "$VERSION" > latest.txt
-          gh release upload ragu-latest latest.txt --repo "$GITHUB_REPOSITORY" --clobber
+          if ! gh release download ragu-latest --repo "$GITHUB_REPOSITORY" --pattern latest.txt --output current.txt --clobber 2>/dev/null; then
+            : > current.txt
+          fi
+          CURRENT="$(tr -d '[:space:]' < current.txt | sed 's/^v//')"
+          if [ -z "$CURRENT" ] || [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n 1)" = "$VERSION" ]; then
+            printf '%s\n' "$VERSION" > latest.txt
+            gh release upload ragu-latest latest.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "::warning::ragu-latest names $CURRENT, which is newer than $VERSION: it is left as it is ($TAG is published)"
+          fi

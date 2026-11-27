@@ -9,6 +9,10 @@
 #   $env:RAGU_NO_PATH      set to 1 to skip modifying the user PATH
 #   $env:RAGU_ARCHIVE      path of a release archive on this disk: nothing is downloaded (tests, machines with no network)
 
+# Everything runs inside one function, so that `irm <url> | iex` does not leave this script's helpers, its error preference
+# or an `exit` in the session of whoever pasted it: a failure is thrown, «already installed» returns. The lines are not
+# indented, because the here-string of the swap helper below ends with `"@` at the start of a line.
+function Install-Ragu {
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
@@ -33,7 +37,7 @@ function Write-Rail([string]$Glyph, [string]$Text, [string]$Color) {
 }
 function Step([string]$Text) { Write-Rail "*" $Text "Cyan" }
 function Warn([string]$Text) { Write-Rail "!" $Text "Yellow" }
-function Fail([string]$Text) { Write-Rail "x" $Text "Red"; exit 1 }
+function Fail([string]$Text) { Write-Rail "x" $Text "Red"; throw $Text }
 
 Write-Host ""
 Write-Host "  Ragu Code installer" -ForegroundColor White
@@ -106,16 +110,24 @@ if ($localArchive) {
   $tag = "ragu-v$version"
   Step "Target version: $version"
 } else {
-  # `latest.txt` on the fixed release holds the version of the assets next to it.
-  $tag = "ragu-latest"
-  try {
-    $reply = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$tag/latest.txt" -Headers @{ "User-Agent" = "ragu-install" } -UseBasicParsing
-    $text = if ($reply.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($reply.Content) } else { [string]$reply.Content }
-    $version = $text.Trim().TrimStart("v")
-  } catch {
-    Fail "Failed to fetch version information: $($_.Exception.Message)"
+  # `latest.txt` on the fixed release `ragu-latest` names the newest version, and only that: the archives are downloaded from
+  # `ragu-v<version>`, a release that is public, complete and never rebuilt. (`ragu-latest` is rewritten file by file, so an
+  # archive read from it could be missing for a moment, or be of the version before.) A moment of 404 on latest.txt itself
+  # (GitHub replaces the file) is tried again.
+  $version = $null
+  $lastError = ""
+  for ($try = 1; $try -le 3 -and -not $version; $try++) {
+    try {
+      $reply = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/ragu-latest/latest.txt" -Headers @{ "User-Agent" = "ragu-install" } -UseBasicParsing
+      $text = if ($reply.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($reply.Content) } else { [string]$reply.Content }
+      $version = $text.Trim().TrimStart("v")
+    } catch {
+      $lastError = $_.Exception.Message
+      if ($try -lt 3) { Start-Sleep -Seconds 2 }
+    }
   }
-  if (-not $version) { Fail "Failed to resolve the latest Ragu Code version" }
+  if (-not $version) { Fail "Failed to fetch version information: $lastError" }
+  $tag = "ragu-v$version"
   Step "Latest version: $version"
 }
 
@@ -227,10 +239,12 @@ if (Test-Path $targetExe) {
   try {
     $installed = (& $targetExe --version 2>$null | Select-Object -First 1)
     if ($installed) { $installed = $installed.Trim() }
+    # `ragu --version` prints `ragu v1.2.3`: the number is what is compared.
+    if ($installed -match '(\d+\.\d+\.\d+\S*)') { $installed = $Matches[1] }
     if ($installed -eq $version) {
       Step "Version $version already installed"
       Write-Host ""
-      exit 0
+      return
     }
     if ($installed) { Step "Currently installed: $installed -> $version" }
   } catch {
@@ -319,7 +333,8 @@ try {
       $quotedPending = $pendingExe.Replace("'", "''")
       $quotedTarget = $targetExe.Replace("'", "''")
       $quotedLog = (Join-Path $installDir "$App.update.log").Replace("'", "''")
-      $quotedVersion = $version.Replace("'", "''")
+      # A local archive (RAGU_ARCHIVE with no RAGU_VERSION) has no version to probe for.
+      $quotedVersion = if ($version -eq "local") { "" } else { $version.Replace("'", "''") }
       # Two escape hatches the previous version lacked:
       #  - a 2 minute window instead of 10s, because moving a ~160MB binary on
       #    a slow disk (or behind AV) can take longer than that;
@@ -343,7 +358,8 @@ for (`$attempt = 0; `$attempt -lt 480; `$attempt++) {
     # mismatch so the next installer run warns about it.
     `$installed = (& '$quotedTarget' --version 2>`$null | Select-Object -First 1)
     if (`$installed) { `$installed = `$installed.Trim() }
-    if (`$installed -and (`$installed -replace '^v','') -ne ('$quotedVersion' -replace '^v','')) {
+    if (`$installed -match '(\d+\.\d+\.\d+\S*)') { `$installed = `$Matches[1] }
+    if (`$installed -and '$quotedVersion' -ne '' -and (`$installed -replace '^v','') -ne ('$quotedVersion' -replace '^v','')) {
       Set-Content -LiteralPath '$quotedLog' -Value ("Swapped to $quotedTarget but probe reports '" + `$installed + "' (expected '$quotedVersion')") -ErrorAction SilentlyContinue
     }
     exit 0
@@ -360,7 +376,8 @@ try {
   Move-Item -LiteralPath '$quotedPending' -Destination '$quotedTarget' -Force -ErrorAction Stop
   `$installed = (& '$quotedTarget' --version 2>`$null | Select-Object -First 1)
   if (`$installed) { `$installed = `$installed.Trim() }
-  if (`$installed -and (`$installed -replace '^v','') -ne ('$quotedVersion' -replace '^v','')) {
+  if (`$installed -match '(\d+\.\d+\.\d+\S*)') { `$installed = `$Matches[1] }
+  if (`$installed -and '$quotedVersion' -ne '' -and (`$installed -replace '^v','') -ne ('$quotedVersion' -replace '^v','')) {
     Set-Content -LiteralPath '$quotedLog' -Value ("Swapped to $quotedTarget but probe reports '" + `$installed + "' (expected '$quotedVersion')") -ErrorAction SilentlyContinue
   }
   exit 0
@@ -424,3 +441,5 @@ Write-Host "   Next steps"
 Write-Host "   cd <project>          # open your project"
 Write-Host "   ragu                  # start Ragu Code"
 Write-Host ""
+}
+Install-Ragu

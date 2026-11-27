@@ -81,10 +81,10 @@ ragu
 
 From a clone, run `./install` (macOS / Linux) or `.\install.ps1` (Windows) instead.
 
-The install location can be overridden with `RAGU_INSTALL_DIR` (or `XDG_BIN_DIR`); it defaults to
-`~/.nikcli/bin` on every platform. The PowerShell installer also reads `RAGU_VERSION` to pin a version,
+The install location can be overridden with `RAGU_INSTALL_DIR`; it defaults to `~/.nikcli/bin` on every platform.
+Both installers read `RAGU_VERSION` to pin a version; the PowerShell one also reads
 `RAGU_NO_PATH=1` to leave the user PATH alone, and `RAGU_ARCHIVE` to install from an archive already on the disk
-(nothing is downloaded). The bash installer takes `--version`, `--binary <path>` and `--no-modify-path`.
+(nothing is downloaded). The bash installer also takes `--version`, `--binary <path>` and `--no-modify-path`.
 
 `ragu upgrade` does not update anything by itself: it prints the install command above. Running it again installs the
 newest release over the old one (a running `ragu.exe` is renamed aside and replaced).
