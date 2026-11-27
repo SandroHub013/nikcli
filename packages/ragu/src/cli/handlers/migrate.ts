@@ -51,7 +51,8 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
   }
   const db = report.database
   if (db && db.status !== "none") {
-    const say = report.moved.includes("db") ? "moved" : db.status === "move" && apply ? "not moved" : SAY[db.status]
+    const both = "both names exist, or a -wal or -shm of the other name is there: left alone, choose one by hand (a -wal and a -shm always move with their file)"
+    const say = report.moved.includes("db") ? "moved" : db.status === "move" && apply ? "not moved" : db.status === "both" ? both : SAY[db.status]
     out(`  ${db.kind.padEnd(7)} ${db.from} → ${db.to}: ${say}`)
   }
   const home = report.home

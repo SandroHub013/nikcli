@@ -176,10 +176,57 @@ describe("the database name (nikcli.db becomes ragu.db)", () => {
     expect(fs.existsSync(path.join(roots.data, "ragu", "ragu.db"))).toBe(false)
     expect(fs.existsSync(path.join(roots.data, "ragu", "migrated-db-from-nikcli.json"))).toBe(false)
 
-    // A ragu.db that migrate did not rename (no mark) stays where it is.
+    // A ragu.db that migrate did not rename (no mark) stays where it is. (Reading the rows left a -wal and a -shm: they go
+    // with their file, as migrate moves them.)
+    for (const suffix of ["-wal", "-shm"]) fs.rmSync(path.join(roots.data, "ragu", "nikcli.db" + suffix), { force: true })
     fs.renameSync(path.join(roots.data, "ragu", "nikcli.db"), path.join(roots.data, "ragu", "ragu.db"))
     const left = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(left.database?.status).toBe("unmarked")
     expect(fs.existsSync(path.join(roots.data, "ragu", "ragu.db"))).toBe(true)
+  })
+})
+
+/*
+ * Review M2: a -wal or -shm left next to the TARGET name belongs to some other database (a ragu.db a dead process left
+ * frames for). SQLite pairs a file with the -wal of its name, so renaming nikcli.db to ragu.db would open the
+ * foreign frames, and the first checkpoint would write them over the user's database. Treated as both: nothing moves.
+ */
+describe("a -wal or -shm left next to the target", () => {
+  test("ragu.db-wal beside nikcli.db, no ragu.db: both, nothing is touched, and it is said", async () => {
+    const { root, roots } = raguFolderWithOldDb()
+    fs.writeFileSync(path.join(roots.data, "ragu", "ragu.db-wal"), "frames of another database")
+    const before = tree(root)
+    const dry = await Migrate.run({ roots, apply: false, deps: quiet })
+    expect(dry.database?.status).toBe("both")
+    const report = await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(report.database?.status).toBe("both")
+    expect(report.moved).toEqual([])
+    expect(tree(root)).toEqual(before)
+    expect(fs.existsSync(path.join(roots.data, "ragu", "ragu.db"))).toBe(false)
+  })
+
+  test("the same for ragu.db-shm, and with the data folder still to move", async () => {
+    const { root, roots } = home()
+    makeDb(path.join(roots.data, "nikcli", "nikcli.db"))
+    fs.writeFileSync(path.join(roots.data, "nikcli", "ragu.db-shm"), "x")
+    const before = tree(root)
+    const report = await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(report.database?.status).toBe("both")
+    expect(report.moved).not.toContain("db")
+    // The folders still move; the database files stay as they were, together.
+    expect(fs.existsSync(path.join(roots.data, "ragu", "nikcli.db"))).toBe(true)
+    expect(fs.existsSync(path.join(roots.data, "ragu", "ragu.db"))).toBe(false)
+    expect(fs.readFileSync(path.join(roots.data, "ragu", "ragu.db-shm"), "utf8")).toBe("x")
+    expect(Object.keys(before).length).toBeGreaterThan(0)
+  })
+
+  test("--rollback: a nikcli.db-wal beside the name it would go back to is both too", async () => {
+    const { roots } = raguFolderWithOldDb()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.writeFileSync(path.join(roots.data, "ragu", "nikcli.db-wal"), "frames of another database")
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.database?.status).toBe("both")
+    expect(fs.existsSync(path.join(roots.data, "ragu", "ragu.db"))).toBe(true)
+    expect(fs.existsSync(path.join(roots.data, "ragu", "nikcli.db"))).toBe(false)
   })
 })

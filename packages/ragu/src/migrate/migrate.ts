@@ -193,15 +193,14 @@ export namespace Migrate {
     const dir = data.status === "move" ? data.from : data.to
     const from = path.join(dir, "nikcli.db")
     const to = path.join(data.to, "ragu.db")
-    const status: Status = exists(from)
-      ? exists(path.join(dir, "ragu.db"))
-        ? "both"
-        : "move"
-      : exists(path.join(dir, "ragu.db"))
-        ? "done"
-        : "none"
+    // A -wal or -shm of the target name belongs to some other database: SQLite would pair it with the renamed file (review M2).
+    const target = exists(path.join(dir, "ragu.db"))
+    const status: Status = exists(from) ? (target || leftoverOf(dir, "ragu.db") ? "both" : "move") : target ? "done" : "none"
     return { kind: "db", from, to, status }
   }
+
+  /** Whether `dir` has a `-wal` or `-shm` named for `db`. */
+  const leftoverOf = (dir: string, db: string) => DB_SUFFIXES.some((suffix) => suffix !== "" && exists(path.join(dir, db + suffix)))
 
   /** `--rollback`: `ragu.db` back to `nikcli.db`, in the ragu data folder, when this migrate renamed it (its mark). */
   function databaseBackward(steps: Step[]): DbStep {
@@ -209,7 +208,7 @@ export namespace Migrate {
     const from = path.join(data.from, "ragu.db")
     const to = path.join(data.from, "nikcli.db")
     if (!exists(from)) return { kind: "db", from, to, status: exists(to) ? "done" : "none" }
-    if (exists(to)) return { kind: "db", from, to, status: "both" }
+    if (exists(to) || leftoverOf(data.from, "nikcli.db")) return { kind: "db", from, to, status: "both" }
     return { kind: "db", from, to, status: exists(path.join(data.from, DB_MARK)) ? "move" : "unmarked" }
   }
 
