@@ -117,19 +117,29 @@ export namespace MigrateHome {
     const to = path.join(home, ".ragu")
     if (!fs.existsSync(path.join(to, MARK))) return undefined
     const entries = readMark(path.join(to, MARK)).filter((name) => fs.existsSync(path.join(to, name)))
-    return { kind: "home", from, to, status: "copy", entries, skipped: [] }
+    const plan: Plan = { kind: "home", from, to, status: "copy", entries, skipped: [] }
+    return { ...plan, kept: standingInTheWay(plan) }
+  }
+
+  /** What ragu makes again by itself in its home folder (`Config.needsInstall`): not something to keep. */
+  const REGENERATED = ["node_modules", "bun.lock", "package.json", ".gitignore"]
+
+  /**
+   * All or nothing (second pass, N3): ragu reads `~/.ragu` and not `~/.nikcli` for as long as it is there, so a `~/.ragu` that
+   * lost its config and stayed would hide the deny rules of `~/.nikcli`. The folder goes whole when every entry is still what
+   * migrate copied, or something ragu makes again. Otherwise nothing is removed, and `kept` says what is in the way.
+   */
+  /** What would stand in the way of removing `~/.ragu`: the entries that are not what migrate copied, and what else is in it. */
+  export function standingInTheWay(plan: Plan): string[] {
+    const changed = plan.entries.filter((name) => !REGENERATED.includes(name) && !same(path.join(plan.from, name), path.join(plan.to, name)))
+    const other = fs.readdirSync(plan.to).filter((name) => name !== MARK && !plan.entries.includes(name) && !REGENERATED.includes(name))
+    return [...changed, ...other]
   }
 
   export function undo(plan: Plan): Plan {
-    const removed: string[] = []
-    const kept: string[] = []
-    for (const name of plan.entries) {
-      if (same(path.join(plan.from, name), path.join(plan.to, name))) {
-        fs.rmSync(path.join(plan.to, name), { recursive: true, force: true })
-        removed.push(name)
-      } else kept.push(name)
-    }
-    if (kept.length === 0 && fs.readdirSync(plan.to).every((name) => name === MARK)) fs.rmSync(plan.to, { recursive: true, force: true })
-    return { ...plan, removed, kept }
+    const kept = standingInTheWay(plan)
+    if (kept.length > 0) return { ...plan, removed: [], kept }
+    fs.rmSync(plan.to, { recursive: true, force: true })
+    return { ...plan, removed: plan.entries, kept: [] }
   }
 }

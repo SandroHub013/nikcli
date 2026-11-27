@@ -63,7 +63,8 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     const names = home.entries.length ? home.entries.join(", ") : "nothing missing"
     const left = home.skipped.length ? `; not copied: ${home.skipped.join(", ")}` : ""
     if (back) {
-      const done = home.removed ? `removed ${home.removed.join(", ") || "nothing"}${home.kept?.length ? `; KEPT, changed since: ${home.kept.join(", ")}` : ""}` : `will remove the copy of ${names}`
+      const way = home.kept?.length ? `${apply ? "stays" : "would stay"}, whole (not what migrate copied: ${home.kept.join(", ")})` : undefined
+      const done = way ?? (home.removed ? `removed ${home.removed.join(", ") || "nothing"}` : `will remove the copy of ${names}`)
       out(`  ${home.kind.padEnd(7)} ${home.to}: ${done}`)
     } else {
       const say = home.copied ? "copied" : home.error ? "NOT copied" : home.status === "done" ? "already there" : "will copy"

@@ -574,6 +574,12 @@ export namespace Migrate {
     const settingsUndo = MigrateSettings.undoPlan(undoPlaces(false))
     const homeUndo = input.roots.home ? MigrateHome.undoPlan(input.roots.home) : undefined
     const undoes = { ...(settingsUndo.length ? { settings: settingsUndo } : {}), ...(homeUndo ? { home: homeUndo } : {}) }
+    // A ~/.ragu with no mark (the installer's) is not touched, and it is said: ragu reads it and not ~/.nikcli (second pass, N3).
+    const oldHome = input.roots.home
+    if (oldHome && !homeUndo && exists(path.join(oldHome, ".ragu")) && exists(path.join(oldHome, ".nikcli")))
+      warnings.push(
+        `${path.join(oldHome, ".ragu")} stays: it has no mark of migrate (the installer made it), and ragu reads it and not ${path.join(oldHome, ".nikcli")}: look at what is only in ${path.join(oldHome, ".nikcli")}`,
+      )
     const check = liveCheck(input.roots, deps)
     const blocked = await check()
     if (blocked) return { steps, database, ...undoes, applied: false, moved: [], blocked, warnings }
@@ -609,7 +615,11 @@ export namespace Migrate {
     for (const step of settingsDone) if (step.status === "kept") warnings.push(step.error!)
     const homeNow = input.roots.home ? MigrateHome.undoPlan(input.roots.home) : undefined
     const homeDone = homeNow ? MigrateHome.undo(homeNow) : undefined
-    if (homeDone?.kept?.length) warnings.push(`${homeDone.to} kept: ${homeDone.kept.join(", ")} changed since migrate copied them`)
+    if (homeDone?.kept?.length)
+      warnings.push(
+        `${homeDone.to} stays, whole: ${homeDone.kept.join(", ")} is not what migrate copied (changed, or made since), and ragu reads ${homeDone.to} and not ${homeDone.from} for as long as it is there: look at it, then delete ${homeDone.to} by hand`,
+      )
+
     return {
       steps,
       database,

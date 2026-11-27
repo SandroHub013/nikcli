@@ -165,6 +165,16 @@ describe("--rollback", () => {
     expect(fs.readFileSync(path.join(roots.config, "nikcli", "nikcli.json"), "utf8")).toBe(CONFIG)
   })
 
+  test("the dry run already says which copy it would keep (it differs) and which it would remove", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.writeFileSync(path.join(home, "ragu.json"), '{"model":"changed-after"}')
+    const dry = await Migrate.rollback({ roots, apply: false, deps: quiet })
+    const by = Object.fromEntries((dry.settings ?? []).map((step) => [path.basename(path.dirname(step.to)) + "/" + path.basename(step.to), step.status]))
+    expect(by[path.basename(home) + "/ragu.json"]).toBe("kept")
+    expect(Object.values(by).filter((status) => status === "copy").length).toBe(Object.keys(by).length - 1)
+  })
+
   test("a ragu.json the user changed since is kept, and said", async () => {
     const { roots, home } = machine()
     await Migrate.run({ roots, apply: true, deps: quiet })

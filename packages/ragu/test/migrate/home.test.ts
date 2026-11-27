@@ -162,6 +162,7 @@ describe("--rollback", () => {
     expect(fs.existsSync(path.join(home, ".ragu", "migrated-from-nikcli.json"))).toBe(true)
     const dry = await Migrate.rollback({ roots, apply: false, deps: quiet })
     expect(dry.home?.status).toBe("copy")
+    expect(dry.home?.kept).toEqual([])
     expect(fs.existsSync(path.join(home, ".ragu"))).toBe(true)
     const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(back.home?.removed?.sort()).toEqual(["bun.lock", "habits.md", "package.json", "remote-sessions", "themes"])
@@ -169,15 +170,55 @@ describe("--rollback", () => {
     expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
   })
 
-  test("an entry changed since is kept, with the folder and the mark, and said", async () => {
+  /*
+   * Second pass, N3: all or nothing. Ragu reads ~/.ragu and not ~/.nikcli as long as it is there, so a ~/.ragu emptied of its
+   * config but still there (ragu's first start had put node_modules in it) would hide the deny rules of ~/.nikcli. What ragu
+   * makes again by itself (node_modules, bun.lock, package.json, .gitignore) does not count as something to keep.
+   */
+  test("what ragu made since (node_modules, a package.json bun rewrote) goes with the folder: nothing is left to hide ~/.nikcli", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.mkdirSync(path.join(home, ".ragu", "node_modules", "x"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".ragu", "node_modules", "x", "index.js"), "1")
+    fs.writeFileSync(path.join(home, ".ragu", "package.json"), '{"rewritten":true}')
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.home?.kept).toEqual([])
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+    expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
+  })
+
+  test("an entry changed since: nothing is removed, ~/.ragu stays whole, and it is said that ragu reads it", async () => {
     const { roots, home } = machine()
     await Migrate.run({ roots, apply: true, deps: quiet })
     fs.writeFileSync(path.join(home, ".ragu", "habits.md"), "- changed after")
+    const before = tree(path.join(home, ".ragu"))
     const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(back.home?.kept).toEqual(["habits.md"])
-    expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("- changed after")
-    expect(fs.existsSync(path.join(home, ".ragu", "themes"))).toBe(false)
-    expect(fs.existsSync(path.join(home, ".ragu", "migrated-from-nikcli.json"))).toBe(true)
+    expect(back.home?.removed).toEqual([])
+    expect(tree(path.join(home, ".ragu"))).toEqual(before)
+    expect(back.warnings.join(" ")).toContain("stays")
+    expect(back.warnings.join(" ")).toContain("ragu reads")
+  })
+
+  test("the dry run already names what would stand in the way", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.writeFileSync(path.join(home, ".ragu", "habits.md"), "- changed after")
+    const dry = await Migrate.rollback({ roots, apply: false, deps: quiet })
+    expect(dry.home?.kept).toEqual(["habits.md"])
+    expect(dry.home?.removed).toBeUndefined()
+  })
+
+  test("something else in it (a bin the installer made): nothing is removed, and it is said", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.mkdirSync(path.join(home, ".ragu", "bin"))
+    fs.writeFileSync(path.join(home, ".ragu", "bin", "ragu.exe"), "x")
+    const before = tree(path.join(home, ".ragu"))
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.home?.removed).toEqual([])
+    expect(tree(path.join(home, ".ragu"))).toEqual(before)
+    expect(back.warnings.join(" ")).toContain("stays")
   })
 
   test("a ~/.ragu without migrate's mark (the installer's, with its bin) is not touched", async () => {
@@ -189,5 +230,7 @@ describe("--rollback", () => {
     const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(back.home).toBeUndefined()
     expect(tree(path.join(home, ".ragu"))).toEqual(before)
+    // Not silent: ragu keeps reading this folder and not ~/.nikcli.
+    expect(back.warnings.join(" ")).toContain("stays")
   })
 })

@@ -115,7 +115,10 @@ export namespace MigrateSettings {
       for (const ext of [".json", ".jsonc"]) {
         const from = path.join(place.now, `nikcli${ext}`)
         const to = path.join(place.now, `ragu${ext}`)
-        if (exists(from) && exists(to)) steps.push({ kind: "settings", from, to, status: "copy" })
+        if (!exists(from) || !exists(to)) continue
+        // Already said by the dry run: the copy that differs is the one `--apply` keeps.
+        const same = fs.readFileSync(from).equals(fs.readFileSync(to))
+        steps.push(same ? { kind: "settings", from, to, status: "copy" } : { kind: "settings", from, to, status: "kept", error: `${to} differs from ${from} (changed since the copy): kept, it is the one ragu reads` })
       }
     }
     return steps
