@@ -241,11 +241,21 @@ jobs:
           Write-Host "wrapper (runtime resolve): $out"
 
       - name: install.ps1 — parses, runs through iex, installs a working ragu.exe
-        # One leg is enough: this downloads a release archive.
+        # One leg is enough. The archive is the build just made, zipped the way `ragu-release.yml` zips it
+        # (`<name>/bin/ragu.exe`) and handed over with RAGU_ARCHIVE: nothing is downloaded, so this needs no release.
         if: matrix.shell == 'pwsh'
         shell: pwsh
         working-directory: ${{ github.workspace }}
         run: |
+          $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+          $name = "ragu-code-windows-$arch"
+          $built = Join-Path $env:GITHUB_WORKSPACE "packages\ragu\dist\$name"
+          if (-not (Test-Path (Join-Path $built "bin\ragu.exe"))) { throw "missing build: $built" }
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path $built -DestinationPath $zip -Force
+          $env:RAGU_ARCHIVE = $zip
+
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path .\install.ps1), [ref]$null, [ref]$errors) | Out-Null
@@ -267,7 +277,7 @@ jobs:
       # `ragu upgrade` replaces the binary it is running from, and Windows
       # locks that image against writes — the plain copy can never succeed. The
       # installer stages the new binary and hands the swap to a detached process
-      # that waits for NIKCLI_UPGRADE_PID to exit.
+      # that waits for RAGU_UPGRADE_PID to exit.
       - name: install.ps1 — defers the swap when the target exe is locked
         if: matrix.shell == 'pwsh'
         shell: pwsh
@@ -288,9 +298,12 @@ jobs:
             -ArgumentList "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 120"
           $lock = [IO.File]::Open($exe, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
           try {
+            $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+            # The archive made by the previous step: the installer downloads nothing.
+            $env:RAGU_ARCHIVE = Join-Path $env:RUNNER_TEMP "ragu-code-windows-$arch.zip"
             $env:RAGU_INSTALL_DIR = $dir
             $env:RAGU_NO_PATH = "1"
-            $env:NIKCLI_UPGRADE_PID = $running.Id
+            $env:RAGU_UPGRADE_PID = $running.Id
             Get-Content .\install.ps1 -Raw | Invoke-Expression
 
             $staged = @(Get-ChildItem -Path $dir -Filter "ragu.update.*.exe" -File)
@@ -299,7 +312,8 @@ jobs:
             if ((Get-Content $exe -Raw).Trim() -ne "placeholder") { throw "locked exe was overwritten in place" }
           } finally {
             $lock.Dispose()
-            $env:NIKCLI_UPGRADE_PID = $null
+            $env:RAGU_UPGRADE_PID = $null
+            $env:RAGU_ARCHIVE = $null
           }
 
           Stop-Process -Id $running.Id -Force

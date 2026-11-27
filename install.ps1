@@ -4,16 +4,20 @@
 #   .\install.ps1
 #
 # Configuration (env vars, because `iex` cannot forward parameters):
-#   $env:NIKCLI_VERSION      install a specific version instead of the latest
-#   $env:NIKCLI_INSTALL_DIR  install location (default: $HOME\.nikcli\bin)
-#   $env:NIKCLI_NO_PATH      set to 1 to skip modifying the user PATH
+#   $env:RAGU_VERSION      install a specific version (a `ragu-v<version>` release) instead of the latest
+#   $env:RAGU_INSTALL_DIR  install location (default: $HOME\.nikcli\bin)
+#   $env:RAGU_NO_PATH      set to 1 to skip modifying the user PATH
+#   $env:RAGU_ARCHIVE      path of a release archive on this disk: nothing is downloaded (tests, machines with no network)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$App = "nikcli"
-$AssetPrefix = "nikcli-ai"
+$App = "ragu"
+# The archives are `<AssetPrefix>-windows-<arch>.zip` and hold `<AssetPrefix>-windows-<arch>\bin\ragu.exe`.
+$AssetPrefix = "ragu-code"
 # The GitHub repository the releases come from: change it here when the repository moves.
+# `ragu-release.yml` publishes `ragu-v<version>` and keeps the same assets on the fixed release `ragu-latest`.
+# `releases/latest` is never used: this repository also carries the `ade-v*` releases, and GitHub may call one of them the latest.
 $Repo = "SandroHub013/nikcli"
 
 # Windows PowerShell 5.1 still defaults to TLS 1.0, which GitHub refuses.
@@ -61,7 +65,7 @@ function Test-Avx2 {
   # PF_AVX2_INSTRUCTIONS_AVAILABLE == 40. Getting this wrong is not a slowdown:
   # an AVX2 build on a CPU without AVX2 dies with an illegal instruction.
   try {
-    $kernel = Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);' -Name "NikcliKernel32" -Namespace "Win32" -PassThru
+    $kernel = Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int ProcessorFeature);' -Name "RaguKernel32" -Namespace "Win32" -PassThru
     return [bool]$kernel::IsProcessorFeaturePresent(40)
   } catch {
     return $false
@@ -89,47 +93,59 @@ if ($arch -eq "x64" -and -not (Test-Avx2)) {
 # Version
 # ---------------------------------------------------------------------------
 
-$requested = $env:NIKCLI_VERSION
-if ($requested) {
+$requested = $env:RAGU_VERSION
+$localArchive = $env:RAGU_ARCHIVE
+$urls = @()
+if ($localArchive) {
+  if (-not (Test-Path -LiteralPath $localArchive -PathType Leaf)) { Fail "RAGU_ARCHIVE not found: $localArchive" }
+  $version = if ($requested) { $requested.TrimStart("v") } else { "local" }
+  $tag = ""
+  Step "Using local archive: $localArchive"
+} elseif ($requested) {
   $version = $requested.TrimStart("v")
-  $tag = "v$version"
+  $tag = "ragu-v$version"
   Step "Target version: $version"
 } else {
+  # `latest.txt` on the fixed release holds the version of the assets next to it.
+  $tag = "ragu-latest"
   try {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "nikcli-install" } -UseBasicParsing
-    $version = ([string]$release.tag_name).TrimStart("v")
+    $reply = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$tag/latest.txt" -Headers @{ "User-Agent" = "ragu-install" } -UseBasicParsing
+    $text = if ($reply.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($reply.Content) } else { [string]$reply.Content }
+    $version = $text.Trim().TrimStart("v")
   } catch {
     Fail "Failed to fetch version information: $($_.Exception.Message)"
   }
   if (-not $version) { Fail "Failed to resolve the latest Ragu Code version" }
-  $tag = "v$version"
   Step "Latest version: $version"
 }
 
 # Release assets come from GitHub releases.
-$urls = @()
-foreach ($candidate in $targets) {
-  $candidateFile = "$AssetPrefix-$candidate.zip"
-  $urls += "https://github.com/$Repo/releases/download/$tag/$candidateFile"
+if (-not $localArchive) {
+  foreach ($candidate in $targets) {
+    $candidateFile = "$AssetPrefix-$candidate.zip"
+    $urls += "https://github.com/$Repo/releases/download/$tag/$candidateFile"
+  }
 }
 
 # ---------------------------------------------------------------------------
 # Install location
 # ---------------------------------------------------------------------------
 
-$installDir = $env:NIKCLI_INSTALL_DIR
+# TODO(ragu/migrate-casa, after the user decides where the CLI lives): the default moves from ~\.nikcli\bin to ~\.ragu\bin, and
+# the installer must first copy ~\.nikcli to ~\.ragu: ragu ignores a ~\.nikcli that has a ~\.ragu beside it. Until then it stays here.
+$installDir = $env:RAGU_INSTALL_DIR
 if (-not $installDir) { $installDir = Join-Path $HOME ".nikcli\bin" }
 $targetExe = Join-Path $installDir "$App.exe"
 $deferredInstall = $false
 
-# Same path the bash installer uses under Git Bash, so `nikcli upgrade` keeps
+# Same path the bash installer uses under Git Bash, so `ragu upgrade` keeps
 # detecting the standalone install method on both.
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
 # A locked upgrade stages the new binary next to the old one (see below) and a
 # detached process swaps it in later. If that process never got to run, the
 # staged copy would sit here forever, so sweep the ones nothing can be waiting
-# on anymore. The window is generous: the swap waits for the nikcli process to
+# on anymore. The window is generous: the swap waits for the ragu process to
 # exit, and a TUI session can stay open for a long time.
 Get-ChildItem -Path $installDir -Filter "$App.update.*.exe" -File -ErrorAction SilentlyContinue |
   Where-Object { $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-7) } |
@@ -144,14 +160,14 @@ Get-ChildItem -Path $installDir -Filter "$App.exe.old.*" -File -ErrorAction Sile
 
 # Apply any staged update left over from a previous upgrade that could not
 # swap in place. The staged binary is left beside the running one when
-# `nikcli upgrade` calls us; the detached helper that should swap it in runs
+# `ragu upgrade` calls us; the detached helper that should swap it in runs
 # after this script exits, so if the user relaunches the installer (or another
-# `nikcli upgrade`) before the helper has had a chance to run, we apply the
+# `ragu upgrade`) before the helper has had a chance to run, we apply the
 # staged binary here instead of re-downloading it.
 #
-# The catch is timing: we must not overwrite a nikcli.exe that is still
+# The catch is timing: we must not overwrite a ragu.exe that is still
 # running, because Windows locks the image against writes. The staged binary
-# is matched to a specific upgrade PID via $env:NIKCLI_UPGRADE_PID that the
+# is matched to a specific upgrade PID via $env:RAGU_UPGRADE_PID that the
 # previous installer ran with. If that PID is set and the process is still
 # alive, we leave the staged file alone (the helper will do the swap). If it
 # is not set, or the process is gone, we apply it now.
@@ -160,9 +176,9 @@ $stagedPending = Get-ChildItem -Path $installDir -Filter "$App.update.*.exe" -Fi
   Select-Object -First 1
 if ($stagedPending) {
   $staleByPid = $true
-  if ($env:NIKCLI_UPGRADE_PID) {
+  if ($env:RAGU_UPGRADE_PID) {
     $staleUpgrader = 0
-    [void][int]::TryParse($env:NIKCLI_UPGRADE_PID, [ref]$staleUpgrader)
+    [void][int]::TryParse($env:RAGU_UPGRADE_PID, [ref]$staleUpgrader)
     if ($staleUpgrader -gt 0) {
       $staleByPid = $false
       try {
@@ -226,11 +242,16 @@ if (Test-Path $targetExe) {
 # Download + extract
 # ---------------------------------------------------------------------------
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("nikcli_install_" + [System.Guid]::NewGuid().ToString("N"))
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("ragu_install_" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
 try {
   $downloaded = $false
+  if ($localArchive) {
+    $archive = (Resolve-Path -LiteralPath $localArchive).Path
+    $filename = Split-Path -Path $archive -Leaf
+    $downloaded = $true
+  }
   foreach ($url in $urls) {
     $filename = Split-Path -Path $url -Leaf
     $archive = Join-Path $tmp $filename
@@ -245,7 +266,7 @@ try {
     }
   }
   if (-not $downloaded) { Fail "Failed to download Ragu Code for $($targets -join ' or ')" }
-  Step "Downloaded $filename"
+  if (-not $localArchive) { Step "Downloaded $filename" }
 
   $extract = Join-Path $tmp "extract"
   try {
@@ -255,7 +276,7 @@ try {
     [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $extract)
   }
 
-  # Archive layout is <triplet>/bin/nikcli.exe today; older releases were flat.
+  # Archive layout is <triplet>/bin/ragu.exe.
   $found = Get-ChildItem -Path $extract -Filter "$App.exe" -Recurse -File | Select-Object -First 1
   if (-not $found) { Fail "$App.exe not found inside $filename" }
 
@@ -283,15 +304,15 @@ try {
   }
   if (-not $installedInPlace) {
     $upgradePid = 0
-    if ($env:NIKCLI_UPGRADE_PID) {
-      [void][int]::TryParse($env:NIKCLI_UPGRADE_PID, [ref]$upgradePid)
+    if ($env:RAGU_UPGRADE_PID) {
+      [void][int]::TryParse($env:RAGU_UPGRADE_PID, [ref]$upgradePid)
     }
     if ($upgradePid -le 0) {
       Fail "Could not write $targetExe - close any running Ragu Code process and retry. ($writeError)"
     }
 
     # Windows locks a running executable. Stage the replacement beside it and
-    # let a detached PowerShell process swap it in after `nikcli upgrade` exits.
+    # let a detached PowerShell process swap it in after `ragu upgrade` exits.
     $pendingExe = Join-Path $installDir ("$App.update." + [System.Guid]::NewGuid().ToString("N") + ".exe")
     try {
       Copy-Item -Path $found.FullName -Destination $pendingExe -Force
@@ -303,7 +324,7 @@ try {
       #  - a 2 minute window instead of 10s, because moving a ~160MB binary on
       #    a slow disk (or behind AV) can take longer than that;
       #  - a rename-aside fallback: Windows refuses to overwrite a running exe
-      #    but does allow renaming it, so if the user relaunched nikcli in the
+      #    but does allow renaming it, so if the user relaunched ragu in the
       #    meantime we move the old file out of the way instead of giving up.
       # And on failure the staged file is kept, not deleted, so the next
       # installer run can still apply it - with the reason written to a log.
@@ -364,7 +385,7 @@ exit 1
         $encodedHelper
       ) | Out-Null
       $deferredInstall = $true
-      Step "Update staged; nikcli.exe will be replaced when this command exits"
+      Step "Update staged; ragu.exe will be replaced when this command exits"
     } catch {
       Remove-Item $pendingExe -Force -ErrorAction SilentlyContinue
       Fail "Could not stage the update for $targetExe. ($($_.Exception.Message))"
@@ -379,7 +400,7 @@ exit 1
 # PATH (user scope only - never needs elevation)
 # ---------------------------------------------------------------------------
 
-if ($env:NIKCLI_NO_PATH -ne "1") {
+if ($env:RAGU_NO_PATH -ne "1") {
   $current = [Environment]::GetEnvironmentVariable("Path", "User")
   if ($null -eq $current) { $current = "" }
   $parts = $current -split ";" | Where-Object { $_ -ne "" }
@@ -401,5 +422,5 @@ Write-Host "  Ragu Code $version installed" -ForegroundColor Green
 Write-Host ""
 Write-Host "   Next steps"
 Write-Host "   cd <project>          # open your project"
-Write-Host "   nikcli                # start Ragu Code"
+Write-Host "   ragu                  # start Ragu Code"
 Write-Host ""

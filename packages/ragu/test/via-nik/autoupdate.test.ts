@@ -15,7 +15,7 @@ const PACKAGES = path.join(import.meta.dir, "../../..")
 const read = (file: string) => fs.readFileSync(path.join(PACKAGES, file), "utf8")
 
 const UPSTREAM =
-  /nikcli\/nikcli|registry\.npmjs|\/nikcli-ai\/|nikomatt69|chocolatey\.org|ScoopInstaller|formulae\.brew\.sh|install\.ps1|nikcli-ai\.dev\/install/
+  /nikcli\/nikcli|registry\.npmjs|\/nikcli-ai\/|nikomatt69|chocolatey\.org|ScoopInstaller|formulae\.brew\.sh|nikcli-ai\.dev\/install/
 
 describe("updates from upstream are gone", () => {
   test("no release feed or installer of upstream in the installation module", () => {

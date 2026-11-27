@@ -61,41 +61,33 @@ Everything is orchestrated by an internal **event bus**, a **SQLite/Drizzle pers
 
 ## Installation
 
-The install scripts at the root of this repository download the release binaries from GitHub releases.
+The install scripts at the root of this repository download the CLI from this repository's GitHub releases. A release is
+`ragu-v<version>`; the newest archives are also kept at fixed addresses on the release `ragu-latest`, which is what the
+scripts read. They install `ragu` (`ragu.exe` on Windows) and nothing else.
+
+**Windows** (PowerShell 5.1+ or pwsh 7+):
+
+```powershell
+irm https://raw.githubusercontent.com/SandroHub013/nikcli/feat/ade/install.ps1 | iex
+ragu
+```
 
 **macOS / Linux**
 
 ```bash
-./install
+curl -fsSL https://raw.githubusercontent.com/SandroHub013/nikcli/feat/ade/install | bash
 ragu
 ```
 
-**Windows** (PowerShell 5.1+ or pwsh 7+ — `curl | bash` needs a bash to pipe into, so use this instead):
-
-```powershell
-.\install.ps1
-ragu
-```
-
-**Any platform** (npm, pnpm, yarn or bun):
-
-```bash
-npm i -g nikcli-ai@latest
-```
+From a clone, run `./install` (macOS / Linux) or `.\install.ps1` (Windows) instead.
 
 The install location can be overridden with `RAGU_INSTALL_DIR` (or `XDG_BIN_DIR`); it defaults to
-`~/.nikcli/bin` on every platform. The PowerShell installer also reads `RAGU_VERSION` to pin a version
-and `RAGU_NO_PATH=1` to leave the user PATH alone.
+`~/.nikcli/bin` on every platform. The PowerShell installer also reads `RAGU_VERSION` to pin a version,
+`RAGU_NO_PATH=1` to leave the user PATH alone, and `RAGU_ARCHIVE` to install from an archive already on the disk
+(nothing is downloaded). The bash installer takes `--version`, `--binary <path>` and `--no-modify-path`.
 
-Alternative install methods handled by `ragu upgrade`:
-
-```bash
-ragu upgrade --method curl    # standalone installer (install.ps1 on Windows)
-ragu upgrade --method npm     # npm package
-ragu upgrade --method pnpm
-ragu upgrade --method bun
-ragu upgrade --method brew    # macOS / Linux
-```
+`ragu upgrade` does not update anything by itself: it prints the install command above. Running it again installs the
+newest release over the old one (a running `ragu.exe` is renamed aside and replaced).
 
 > Requirements: Node.js or Bun runtime, Git for most VCS flows, `gh` CLI for `ragu pr` and some GitHub integrations.
 

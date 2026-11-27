@@ -97,16 +97,18 @@ describe("release automation", () => {
     }
   })
 
-  it("uses v-prefixed release tags for installer downloads", async () => {
+  it("uses ragu-v-prefixed release tags for installer downloads", async () => {
     const installer = await readRoot("install")
 
-    expect(installer).toContain('release_tag="v${requested_version}"')
+    expect(installer).toContain('release_tag="ragu-v${requested_version}"')
     // The download URL is assembled in two halves: the base is pinned to the
     // v-prefixed tag at resolution time, and `$filename` is appended at the
     // download site, once the baseline/musl target has been picked.
     expect(installer).toContain("releases/download/${release_tag}")
     expect(installer).toContain('"$release_url/$filename"')
     expect(installer).toContain("releases/tag/${release_tag}")
+    // The newest release is read from the fixed `ragu-latest` release, never from `releases/latest`.
+    expect(installer).toContain("releases/download/ragu-latest")
     expect(installer).not.toContain("releases/download/${requested_version}")
   })
 
@@ -130,7 +132,7 @@ describe("release automation", () => {
   it("defers replacement when Windows locks the running executable", async () => {
     const ps1 = await readRoot("install.ps1")
 
-    expect(ps1).toContain("NIKCLI_UPGRADE_PID")
+    expect(ps1).toContain("RAGU_UPGRADE_PID")
     expect(ps1).toContain("Wait-Process -Id $upgradePid")
     expect(ps1).toContain("Move-Item -LiteralPath '$quotedPending'")
     expect(ps1).toContain("Start-Process -FilePath $powershellExe")
@@ -141,7 +143,7 @@ describe("release automation", () => {
     // Real Windows coverage: a plain parse cannot catch a swap that never runs.
     const workflow = await readRoot(".github/workflows/windows-compat.yml")
     expect(workflow).toContain("defers the swap when the target exe is locked")
-    expect(workflow).toContain("$env:NIKCLI_UPGRADE_PID = $running.Id")
+    expect(workflow).toContain("$env:RAGU_UPGRADE_PID = $running.Id")
   })
 
   it("publishes the per-platform binary packages the npm wrapper depends on", async () => {

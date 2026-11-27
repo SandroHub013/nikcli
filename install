@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Cache-bust: 2026-07-29T00-00-00Z
 set -euo pipefail
-APP=nikcli
-ASSET_PREFIX=nikcli-ai
+APP=ragu
+# The archives of the release are named `<ASSET_PREFIX>-<os>-<arch>.zip` (.tar.gz on Linux) and hold `<ASSET_PREFIX>-<os>-<arch>/bin/ragu`.
+ASSET_PREFIX=ragu-code
 # The GitHub repository the releases come from: change it here when the repository moves.
+# `ragu-release.yml` publishes `ragu-v<version>` and keeps the same assets on the fixed release `ragu-latest`.
+# `releases/latest` is never used: this repository also carries the `ade-v*` releases, and GitHub may call one of them the latest.
 REPO="SandroHub013/nikcli"
 
 # Bun's --compile appends .exe on Windows targets, so both the file inside the
@@ -208,7 +211,9 @@ done
 logo
 intro "Install"
 
-INSTALL_DIR=${NIKCLI_INSTALL_DIR:-${XDG_BIN_DIR:-$HOME/.nikcli/bin}}
+# TODO(ragu/migrate-casa, after the user decides where the CLI lives): the default moves from ~/.nikcli/bin to ~/.ragu/bin, and
+# the installer must first copy ~/.nikcli to ~/.ragu: ragu ignores a ~/.nikcli that has a ~/.ragu beside it. Until then it stays here.
+INSTALL_DIR=${RAGU_INSTALL_DIR:-${XDG_BIN_DIR:-$HOME/.nikcli/bin}}
 mkdir -p "$INSTALL_DIR"
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -344,9 +349,10 @@ else
     step "Detected: ${BOLD}${os}${NC} ${DIM}(${arch})${NC}"
 
     if [ -z "$requested_version" ]; then
-        release_url="https://github.com/${REPO}/releases/latest/download"
+        release_url="https://github.com/${REPO}/releases/download/ragu-latest"
         spinner_start "Resolving latest version"
-        specific_version=$(curl -s https://api.github.com/repos/${REPO}/releases/latest | sed -E -n 's/.*"tag_name": *"v?([^"]*)".*/\1/p' || true)
+        # `latest.txt` on the fixed release holds the version of the assets next to it.
+        specific_version=$(curl -fsSL "$release_url/latest.txt" 2>/dev/null | tr -d '[:space:]' | sed 's/^v//' || true)
         if [ -z "$specific_version" ]; then
             spinner_stop err "Failed to fetch version information"
             outro "Aborted"
@@ -355,22 +361,16 @@ else
         spinner_stop ok "Latest version: ${BOLD}${specific_version}${NC}"
     else
         requested_version="${requested_version#v}"
-        release_tag="v${requested_version}"
+        release_tag="ragu-v${requested_version}"
         release_url="https://github.com/${REPO}/releases/download/${release_tag}"
         specific_version=$requested_version
 
         http_status=$(curl -sI -o /dev/null -w "%{http_code}" "https://github.com/${REPO}/releases/tag/${release_tag}")
         if [ "$http_status" = "404" ]; then
-            http_status_bare=$(curl -sI -o /dev/null -w "%{http_code}" "https://github.com/${REPO}/releases/tag/${requested_version}")
-            if [ "$http_status_bare" = "200" ] || [ "$http_status_bare" = "302" ]; then
-                release_tag="${requested_version}"
-                release_url="https://github.com/${REPO}/releases/download/${release_tag}"
-            else
-                fail "Release ${requested_version} not found"
-                ui "${GRAY}${G_BAR}${NC}  ${DIM}See https://github.com/${REPO}/releases${NC}"
-                outro "Aborted"
-                exit 1
-            fi
+            fail "Release ${release_tag} not found"
+            ui "${GRAY}${G_BAR}${NC}  ${DIM}See https://github.com/${REPO}/releases${NC}"
+            outro "Aborted"
+            exit 1
         fi
         step "Target version: ${BOLD}${specific_version}${NC}"
     fi
@@ -381,8 +381,8 @@ fi
 # ────────────────────────────────────────────────────────────────────────────
 
 check_version() {
-    if command -v nikcli >/dev/null 2>&1; then
-        installed_version=$(nikcli --version 2>/dev/null || echo "")
+    if command -v ragu >/dev/null 2>&1; then
+        installed_version=$(ragu --version 2>/dev/null || echo "")
         if [[ -n "$installed_version" && "$installed_version" != "$specific_version" ]]; then
             step "Currently installed: ${BOLD}${installed_version}${NC} ${DIM}→${NC} ${BOLD}${specific_version}${NC}"
         elif [[ "$installed_version" == "$specific_version" ]]; then
@@ -398,7 +398,7 @@ check_version() {
 # ────────────────────────────────────────────────────────────────────────────
 
 download_and_install() {
-    local tmp_dir="${TMPDIR:-/tmp}/nikcli_install_$$"
+    local tmp_dir="${TMPDIR:-/tmp}/ragu_install_$$"
     mkdir -p "$tmp_dir"
 
     local download_success=false
@@ -496,7 +496,7 @@ add_to_path() {
     if grep -Fxq "$command" "$config_file"; then
         step "${APP} already on \$PATH in ${DIM}${config_file}${NC}"
     elif [[ -w $config_file ]]; then
-        echo -e "\n# nikcli" >> "$config_file"
+        echo -e "\n# ragu" >> "$config_file"
         echo "$command" >> "$config_file"
         step "Added ${BOLD}${APP}${NC} to \$PATH in ${DIM}${config_file}${NC}"
     else
@@ -565,7 +565,7 @@ if [ "$BIN_NAME" != "$APP" ] && [[ "$no_modify_path" != "true" ]]; then
     if [ -n "$win_dir" ]; then
         # The directory travels through the environment, not the command line, so
         # spaces and quotes in the path cannot break the PowerShell parse.
-        win_ps=$(printf '%s' '$dir = $env:NIKCLI_WIN_INSTALL_DIR
+        win_ps=$(printf '%s' '$dir = $env:RAGU_WIN_INSTALL_DIR
 $current = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($null -eq $current) { $current = "" }
 $parts = $current -split ";" | Where-Object { $_ -ne "" }
@@ -582,7 +582,7 @@ if ($parts -notcontains $dir) {
             win_shell=pwsh
         fi
         if [ -n "$win_shell" ]; then
-            win_out=$(NIKCLI_WIN_INSTALL_DIR="$win_dir" "$win_shell" -NoProfile -NonInteractive -Command "$win_ps" 2>/dev/null | tr -d '\r' || true)
+            win_out=$(RAGU_WIN_INSTALL_DIR="$win_dir" "$win_shell" -NoProfile -NonInteractive -Command "$win_ps" 2>/dev/null | tr -d '\r' || true)
             case "$win_out" in
                 *added*) step "Added ${BOLD}${win_dir}${NC} to the Windows user PATH ${DIM}(restart your terminal)${NC}" ;;
                 *present*) step "${BOLD}${win_dir}${NC} already on the Windows PATH" ;;
