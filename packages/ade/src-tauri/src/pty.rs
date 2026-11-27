@@ -306,12 +306,12 @@ const ALLOWED_AGENTS: &[&str] = &[
     "prime-agent", "omp",
 ];
 
-/// Whether `command` names an agent CLI, under any of its names (`nikcli` is the name `ragu` had).
+/// Whether `command` names an agent CLI.
 ///
 /// What `no-agents` of ADE Test hides: never a shell, `node`, `npm` or `git`, which the app and the install panel need.
 fn is_agent_name(command: &str) -> bool {
     let stem = command_stem(command);
-    stem.eq_ignore_ascii_case("nikcli") || ALLOWED_AGENTS.iter().any(|agent| agent.eq_ignore_ascii_case(stem))
+    ALLOWED_AGENTS.iter().any(|agent| agent.eq_ignore_ascii_case(stem))
 }
 
 /// The other names an agent's program goes by, tried in order after the name the page asks for.
@@ -322,10 +322,9 @@ fn is_agent_name(command: &str) -> bool {
 /// `src/session-new/agents.ts`; `allowlist.test.ts` compares them.
 const ALTERNATIVE_COMMANDS: &[(&str, &[&str])] = &[("prime", &["prime-agent"]), ("ohmypi", &["omp"])];
 
-/// `command` resolved through `which`: itself (`ragu` falling back to the nikcli of before the rename), else the
-/// first of its alternative names that exists.
+/// `command` resolved through `which`: itself, else the first of its alternative names that exists.
 fn resolve_command(command: &str, which: impl Fn(&str) -> Option<String>) -> Option<String> {
-    crate::legacy_cli::resolve(command, &which).or_else(|| {
+    which(command).or_else(|| {
         let name = command_stem(command.trim());
         ALTERNATIVE_COMMANDS
             .iter()
@@ -357,9 +356,8 @@ fn resolve_command(command: &str, which: impl Fn(&str) -> Option<String>) -> Opt
 /// (`session/composer.ts`). Without it the reading rests on the position alone.
 fn agent_env(command: &str) -> &'static [(&'static str, &'static str)] {
     let stem = command_stem(command.trim());
-    // Both names, and the nikcli of before ragu's rename too (`legacy_cli`).
-    if crate::legacy_cli::is_cli_stem(stem) {
-        &[("RAGU_SERVICE", "0"), ("NIKCLI_SERVICE", "0")]
+    if stem.eq_ignore_ascii_case("ragu") {
+        &[("RAGU_SERVICE", "0")]
     } else if stem.eq_ignore_ascii_case("claude") {
         &[("CLAUDE_CODE_DISABLE_MOUSE_CLICKS", "1"), ("CLAUDE_CODE_NATIVE_CURSOR", "1")]
     } else {
@@ -1165,7 +1163,6 @@ pub async fn pty_spawn(
      * is not a formality: the agent CLIs ship as several files of the same name
      * in the same directory, and only the one PATHEXT picks can actually run.
      */
-    // `ragu` falls back to the nikcli of before the rename (`legacy_cli`).
     let found = resolve_command(&command, which_on_path);
     // `--first-run=no-agents` of ADE Test: the bare name below would still be found by the system's own search, so an
     // agent that is "not installed" is refused here, the way a missing program is.
@@ -1921,7 +1918,7 @@ pub async fn pty_which(command: String) -> Option<String> {
     if !is_allowed_command(&command) && !is_install_prerequisite(&command) {
         return None;
     }
-    crate::legacy_cli::resolve(&command, which_on_path)
+    which_on_path(&command)
 }
 
 /// The programs an agent's install command may need (`install.ts`'s `requires`).
@@ -3197,11 +3194,10 @@ mod tests {
         for agent in ALLOWED_AGENTS {
             assert!(is_agent_name(agent), "{agent} must be hidden");
         }
-        // The name `ragu` had, and the Windows spelling.
-        assert!(is_agent_name("nikcli"));
+        // The Windows spelling.
         assert!(is_agent_name("claude.cmd"));
         assert!(is_agent_name("RAGU.exe"));
-        for other in ["cmd", "powershell", "pwsh", "bash", "node", "npm", "winget", "git", "bun"] {
+        for other in ["cmd", "powershell", "pwsh", "bash", "node", "npm", "winget", "git", "bun", "nikcli"] {
             assert!(!is_agent_name(other), "{other} must stay visible");
         }
     }
@@ -3211,7 +3207,7 @@ mod tests {
     #[test]
     fn no_agents_makes_the_lookup_find_no_agent() {
         crate::first_run::with_switches("no-agents", || {
-            for agent in ["claude", "codex", "ragu", "nikcli"] {
+            for agent in ["claude", "codex", "ragu"] {
                 assert_eq!(which_on_path(agent), None, "{agent} must not be found");
             }
         });
@@ -3547,11 +3543,10 @@ mod tests {
 
     #[test]
     fn ragu_runs_its_tools_in_the_pane_not_in_the_shared_server() {
-        // Both names, and an installed nikcli of before ragu's rename too (`legacy_cli`, until 2026-12-01).
-        for name in ["ragu", "RAGU", "ragu.exe", "ragu.cmd", "nikcli", "nikcli.cmd"] {
-            assert_eq!(agent_env(name), &[("RAGU_SERVICE", "0"), ("NIKCLI_SERVICE", "0")], "{name}");
+        for name in ["ragu", "RAGU", "ragu.exe", "ragu.cmd"] {
+            assert_eq!(agent_env(name), &[("RAGU_SERVICE", "0")], "{name}");
         }
-        for name in ["codex", "opencode", "agy", "pwsh", "ragu-island", "claude-island"] {
+        for name in ["codex", "opencode", "agy", "pwsh", "nikcli", "ragu-island", "claude-island"] {
             assert!(agent_env(name).is_empty(), "{name}");
         }
     }
@@ -3699,7 +3694,7 @@ mod tests {
         // The other way round is not a thing: an alternative name does not stand for its first.
         assert_eq!(resolve_command("prime-agent", on_path(&["prime"])), None);
         // And the lookup that came before still works.
-        assert_eq!(resolve_command("ragu", on_path(&["nikcli"])), Some("/bin/nikcli".into()));
+        assert_eq!(resolve_command("ragu", on_path(&["nikcli"])), None);
         assert_eq!(resolve_command("claude", on_path(&["claude"])), Some("/bin/claude".into()));
     }
 

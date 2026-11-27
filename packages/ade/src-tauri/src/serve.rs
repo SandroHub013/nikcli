@@ -58,8 +58,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(45);
 const START_WAIT: Duration = Duration::from_secs(2 * 45 + 15 + 5);
 
 // The line `serve` prints once it is actually listening is `ragu server
-// listening on <url>`, or `nikcli …` from a CLI of before ragu's rename
-// (`legacy_cli::is_ready_line`).
+// listening on <url>`.
 
 /// The user name ADE's own server is started with; the password is random.
 const USERNAME: &str = "ragu";
@@ -263,7 +262,7 @@ impl Drop for Claim<'_> {
 
 /// Reads `url` out of the readiness line, which carries it whole.
 fn parse_ready_line(line: &str) -> Option<String> {
-    if !crate::legacy_cli::is_ready_line(line) {
+    if !line.strip_prefix("ragu").is_some_and(|rest| rest.starts_with(" server listening")) {
         return None;
     }
     let start = line.find("http://").or_else(|| line.find("https://"))?;
@@ -562,7 +561,7 @@ fn catalog_small_model(serving: &Serving) -> Option<String> {
 
 /// The user's own config files, as text: the global one and `RAGU_CONFIG`.
 fn user_config_texts() -> Vec<String> {
-    let custom = crate::legacy_cli::var_os("RAGU_CONFIG").map(PathBuf::from);
+    let custom = std::env::var_os("RAGU_CONFIG").map(PathBuf::from);
     user_config_file()
         .into_iter()
         .chain(custom)
@@ -592,20 +591,12 @@ fn serve_command(program: &str, directory: Option<&str>, password: &str, config_
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Every setting under both names, so a nikcli of before ragu's rename reads
-    // them too; and the approve-everything ones removed under both, since ragu
-    // turns an inherited NIKCLI_X into RAGU_X at start (`legacy_cli`).
-    let mut set = |name: &str, value: &str| {
-        for name in crate::legacy_cli::env_names(name) {
-            command.env(name, value);
-        }
-    };
-    set("RAGU_SERVER_USERNAME", USERNAME);
-    set("RAGU_SERVER_PASSWORD", password);
+    command.env("RAGU_SERVER_USERNAME", USERNAME);
+    command.env("RAGU_SERVER_PASSWORD", password);
     if let Some(content) = config_content {
-        set("RAGU_CONFIG_CONTENT", content);
+        command.env("RAGU_CONFIG_CONTENT", content);
     }
-    for name in AUTO_APPROVE.iter().flat_map(|name| crate::legacy_cli::env_names(name)) {
+    for name in AUTO_APPROVE {
         command.env_remove(name);
     }
 
@@ -650,9 +641,9 @@ fn start_blocking(server: &Server, directory: Option<String>) -> Result<ServerIn
 /// when it is up (`replace_when_ready`). The pick is kept for the next start
 /// of this run, so the second server is the exception.
 fn spawn_own(server: &Server, directory: Option<String>) -> Result<ServerInfo, String> {
-    let program = crate::legacy_cli::which_cli(which_on_path)
+    let program = which_on_path("ragu")
         .ok_or_else(|| "ragu non è nel PATH: installalo per usare chat e assistente.".to_string())?;
-    let inherited = crate::legacy_cli::var("RAGU_CONFIG_CONTENT");
+    let inherited = std::env::var("RAGU_CONFIG_CONTENT").ok();
     let serving = start_with_small_model(
         inherited.as_deref(),
         &user_config_texts(),
@@ -1122,32 +1113,28 @@ mod tests {
         assert_eq!(parse_ready_line("ragu server listening"), None);
     }
 
-    /// An installed nikcli of before ragu's rename prints its own name (`legacy_cli`, until 2026-12-01).
     #[test]
-    fn reads_the_readiness_line_of_a_nikcli_installed_before_ragu() {
-        for cli in ["ragu", "nikcli"] {
-            let line = format!("{cli} server listening on http://127.0.0.1:52341");
-            assert_eq!(parse_ready_line(&line), Some("http://127.0.0.1:52341".to_string()), "{line}");
-            assert_eq!(parse_ready_line(&format!("{cli} server listening")), None, "{cli}");
+    fn reads_only_the_readiness_line_of_ragu() {
+        let line = "ragu server listening on http://127.0.0.1:52341";
+        assert_eq!(parse_ready_line(line), Some("http://127.0.0.1:52341".to_string()));
+        for other in ["nikcli server listening on http://127.0.0.1:52341", "opencode server listening on http://127.0.0.1:1", "ragu server started"] {
+            assert_eq!(parse_ready_line(other), None, "{other}");
         }
     }
 
-    /// Both names, so an installed nikcli of before ragu's rename gets them too (`legacy_cli`).
     #[test]
-    fn the_server_gets_every_setting_under_both_names() {
+    fn the_server_gets_every_setting_as_ragu_only() {
         let command = serve_command("ragu", None, "finta-password", Some("{}"));
         let envs: Vec<(String, String)> = command
             .get_envs()
             .filter_map(|(name, value)| Some((name.to_string_lossy().into_owned(), value?.to_string_lossy().into_owned())))
             .collect();
         for (name, value) in [("SERVER_PASSWORD", "finta-password"), ("SERVER_USERNAME", "ragu"), ("CONFIG_CONTENT", "{}")] {
-            for prefix in ["RAGU", "NIKCLI"] {
-                assert!(envs.contains(&(format!("{prefix}_{name}"), value.to_string())), "{prefix}_{name} {envs:?}");
-            }
+            assert!(envs.contains(&(format!("RAGU_{name}"), value.to_string())), "RAGU_{name} {envs:?}");
+            assert!(!envs.iter().any(|(key, _)| key.starts_with("NIKCLI_")), "NIKCLI_{name} {envs:?}");
         }
     }
 
-    /// ragu turns an inherited NIKCLI_AUTO_APPROVE into RAGU_AUTO_APPROVE at start, so the old names go too.
     #[test]
     fn the_server_never_inherits_an_approve_everything_flag_under_the_old_name() {
         let command = serve_command("ragu", None, "finta-password", None);
@@ -1156,7 +1143,7 @@ mod tests {
             .filter(|(_, value)| value.is_none())
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
-        for name in ["RAGU_AUTO_APPROVE", "NIKCLI_AUTO_APPROVE", "RAGU_DANGEROUSLY_SKIP_PERMISSIONS", "NIKCLI_DANGEROUSLY_SKIP_PERMISSIONS"] {
+        for name in ["RAGU_AUTO_APPROVE", "RAGU_DANGEROUSLY_SKIP_PERMISSIONS"] {
             assert!(removed.contains(&name.to_string()), "{name} {removed:?}");
         }
     }
