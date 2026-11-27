@@ -143,6 +143,19 @@ describe("--apply", () => {
   })
 })
 
+describe("the nikcli.json that the copy of ~/.nikcli will bring (review L6)", () => {
+  test("the dry run lists it when ~/.ragu is not there yet, and --apply does what it said", async () => {
+    const { roots, home } = machine({ "home/.nikcli/nikcli.json": '{"model":"in-old-home"}' })
+    const dry = await Migrate.run({ roots, apply: false, deps: quiet })
+    const line = dry.settings?.find((step) => step.from === path.join(home, ".ragu", "nikcli.json"))
+    expect([line?.to, line?.status]).toEqual([path.join(home, ".ragu", "ragu.json"), "copy"])
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+    const applied = await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(applied.settings?.find((step) => step.from === path.join(home, ".ragu", "nikcli.json"))?.status).toBe("done")
+    expect(fs.readFileSync(path.join(home, ".ragu", "ragu.json"), "utf8")).toBe('{"model":"in-old-home"}')
+  })
+})
+
 describe("--rollback", () => {
   /*
    * Review M1: a ragu.json that --rollback left was read by every later ragu, and a rule the user then added to

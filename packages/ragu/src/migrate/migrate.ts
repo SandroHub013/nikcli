@@ -490,7 +490,17 @@ export namespace Migrate {
     const homeTodo = home?.status === "copy" || home?.status === "merge"
     const moves = steps.filter((step) => step.status === "move")
     const places = settingsPlaces(input.roots, steps)
-    const settings = MigrateSettings.plan(places)
+    // The nikcli.json the copy of ~/.nikcli is about to bring into ~/.ragu is not there yet to be seen: said all the same (review L6).
+    const coming = (home?.entries ?? [])
+      .filter((name) => name === "nikcli.json" || name === "nikcli.jsonc")
+      .filter((name) => input.roots.home && !exists(path.join(input.roots.home, ".ragu", name.replace("nikcli", "ragu"))))
+      .map((name): MigrateSettings.Step => ({
+        kind: "settings",
+        from: path.join(input.roots.home!, ".ragu", name),
+        to: path.join(input.roots.home!, ".ragu", name.replace("nikcli", "ragu")),
+        status: "copy",
+      }))
+    const settings = [...MigrateSettings.plan(places), ...coming]
     const settingsTodo = settings.some((step) => step.status === "copy")
     // What every return carries: the plan of the steps that are not renames.
     const leftovers = MigrateLeftovers.find(steps, deps.now())
