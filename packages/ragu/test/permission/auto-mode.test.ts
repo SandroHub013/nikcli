@@ -64,7 +64,9 @@ describe("AutoMode.route", () => {
     expect(route("edit", "nikcli.json", rule("edit", "allow"))).toBe("classify")
     expect(route("edit", ".husky/pre-commit", rule("edit", "allow"))).toBe("classify")
     expect(route("edit", "../other/file.ts", rule("edit", "allow"))).toBe("classify")
-    expect(route("edit", ".nikcli/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("allow")
+    // Without a worktree to say which, the ragu name's sandbox root is the open one (branch ragu/migrate-casa).
+    expect(route("edit", ".ragu/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("allow")
+    expect(route("edit", ".nikcli/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("classify")
   })
 
   it("reviews every delegation and broad network or MCP allows", () => {
