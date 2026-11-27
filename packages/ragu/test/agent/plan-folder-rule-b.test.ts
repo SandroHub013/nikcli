@@ -65,9 +65,9 @@ describe("the plan agent writes its plans in the folder in use", () => {
     expect(await planEdit([".nikcli"], path.join(".ragu", "plans", "a.md"))).toBe("deny")
   })
 
-  it("neither folder: the old name", async () => {
-    expect(await planEdit([], path.join(".nikcli", "plans", "a.md"))).toBe("allow")
-    expect(await planEdit([], path.join(".ragu", "plans", "a.md"))).toBe("deny")
+  it("neither folder: the ragu name", async () => {
+    expect(await planEdit([], path.join(".ragu", "plans", "a.md"))).toBe("allow")
+    expect(await planEdit([], path.join(".nikcli", "plans", "a.md"))).toBe("deny")
   })
 
   it("a .ragu there: .ragu/plans", async () => {

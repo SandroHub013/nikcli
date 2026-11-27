@@ -89,6 +89,81 @@ describe("ragu migrate, the command", () => {
     expect(fs.existsSync(path.join(local, "ragu"))).toBe(false)
   }, 120_000)
 
+  test("the database is a line of its own: nikcli.db to ragu.db, said in the dry run, done by --apply, undone by --rollback", () => {
+    const { home, local } = fakeHome()
+    fs.writeFileSync(path.join(local, "nikcli", "nikcli.db"), "")
+    const dry = cli(home, [])
+    expect(dry.out).toMatch(/db\s+.*nikcli\.db → .*ragu\.db: will move/)
+    expect(fs.existsSync(path.join(local, "nikcli", "nikcli.db"))).toBe(true)
+
+    const applied = cli(home, ["--apply"])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/db\s+.*ragu\.db: moved/)])
+    expect(fs.existsSync(path.join(local, "ragu", "ragu.db"))).toBe(true)
+    expect(fs.existsSync(path.join(local, "ragu", "nikcli.db"))).toBe(false)
+
+    const undone = cli(home, ["--rollback", "--apply"])
+    expect(undone.code).toBe(0)
+    expect(fs.existsSync(path.join(local, "nikcli", "nikcli.db"))).toBe(true)
+    expect(fs.existsSync(path.join(local, "nikcli", "ragu.db"))).toBe(false)
+  }, 120_000)
+
+  test("~/.nikcli is a line of its own: the entries named, never their contents, and --apply copies it to ~/.ragu", () => {
+    const { home } = fakeHome()
+    fs.mkdirSync(path.join(home, ".nikcli", "themes"), { recursive: true })
+    fs.mkdirSync(path.join(home, ".nikcli", "bin"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".nikcli", "habits.md"), "private habit text")
+    const dry = cli(home, [])
+    expect(dry.out).toMatch(/home\s+.*\.nikcli → .*\.ragu: will copy \((habits\.md, themes|themes, habits\.md); not copied: bin\)/)
+    expect(dry.out).not.toContain("private habit text")
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+
+    const applied = cli(home, ["--apply"])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/home\s+.*\.ragu: copied/)])
+    expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("private habit text")
+    expect(fs.existsSync(path.join(home, ".ragu", "bin"))).toBe(false)
+    expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
+
+    // A file the old folder gained after the copy is named, never its contents (review M3, second pass).
+    fs.mkdirSync(path.join(home, ".nikcli", "themes"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".nikcli", "themes", "late.json"), "late private text")
+    const again = cli(home, [])
+    expect(again.out).toContain("themes/late.json")
+    expect(again.out).toContain("CHECK")
+    expect(again.out).not.toContain("late private text")
+  }, 120_000)
+
+  test("the user's own nikcli.json: a line each, --also adds a folder, --apply copies it to ragu.json and the old stays", () => {
+    const { home, roaming } = fakeHome()
+    const favorites = path.join(home, "Favorites")
+    fs.mkdirSync(favorites)
+    fs.writeFileSync(path.join(favorites, "nikcli.json"), '{"model":"private-model-name"}')
+    fs.writeFileSync(path.join(home, "nikcli.json"), "{}")
+    const dry = cli(home, ["--also", favorites])
+    expect(dry.out).toMatch(/settings\s+.*nikcli\.json → .*ragu\.json: will copy/)
+    expect(dry.out.match(/settings /g)?.length).toBe(3)
+    expect(dry.out).not.toContain("private-model-name")
+
+    const applied = cli(home, ["--apply", "--also", favorites])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/settings\s+.*ragu\.json: copied/)])
+    expect(fs.readFileSync(path.join(favorites, "ragu.json"), "utf8")).toBe('{"model":"private-model-name"}')
+    expect(fs.existsSync(path.join(favorites, "nikcli.json"))).toBe(true)
+    expect(fs.existsSync(path.join(roaming, "ragu", "ragu.json"))).toBe(true)
+  }, 120_000)
+
+  test("a copy that could not be made is not \"done\": exit 1, with the folders still moved (review L6)", () => {
+    const { home } = fakeHome()
+    fs.writeFileSync(path.join(home, "nikcli.json"), "{ not json")
+    const applied = cli(home, ["--apply"])
+    expect(applied.out).toContain("NOT copied")
+    expect(applied.code).toBe(1)
+    // The renames are done all the same: they are the user's data, safe, and the run says what is left.
+    expect(fs.existsSync(path.join(home, "AppData", "Local", "ragu", "storage", "s.json"))).toBe(true)
+    expect(applied.out).not.toContain("done. To undo")
+    expect(applied.out).toContain("To undo: ragu migrate --rollback --apply")
+    const json = cli(home, ["--apply", "--json"])
+    expect(json.code).toBe(1)
+  }, 120_000)
+
   test("--apply with ADE running stops, names it, and moves nothing", () => {
     const { home } = fakeHome()
     const before = print(home)

@@ -1,8 +1,9 @@
 //! nikcli became ragu, and a user's folders and config files keep their old
 //! names until `ragu migrate` moves them. Rule B, as the CLI applies it
 //! (`packages/util/src/app-folder.ts`): the ragu one if it exists, else the
-//! nikcli one, and never a copy. With neither there yet, the old name, where a
-//! CLI of before the rename and this one both look.
+//! nikcli one, and never a copy. With neither there yet, the ragu name: the CLI
+//! gives a machine that never had nikcli no nikcli folder, and ADE writes where
+//! the CLI reads.
 //!
 //! Readers ask here; guards that protect ragu's configuration know both names
 //! (`STEMS`, `DOT_FOLDERS`).
@@ -19,7 +20,7 @@ fn first(base: &Path, names: &[&str]) -> PathBuf {
         .iter()
         .map(|name| base.join(name))
         .find(|path| path.exists())
-        .unwrap_or_else(|| base.join(names[names.len() - 1]))
+        .unwrap_or_else(|| base.join(names[0]))
 }
 
 /// `<base>/ragu` or `<base>/nikcli`: a platform folder (APPDATA, XDG, LOCALAPPDATA).
@@ -27,9 +28,10 @@ pub(crate) fn app_folder(base: &Path) -> PathBuf {
     first(base, &STEMS)
 }
 
-/// `<dir>/ragu.json` when `ragu.json` or `ragu.jsonc` is there, else `<dir>/nikcli.json`.
+/// `<dir>/nikcli.json` only when a `nikcli.json(c)` is there and no `ragu.json(c)`, else `<dir>/ragu.json`.
 pub(crate) fn config_file(dir: &Path) -> PathBuf {
-    let stem = if dir.join("ragu.jsonc").exists() || dir.join("ragu.json").exists() { "ragu" } else { "nikcli" };
+    let has = |stem: &str| dir.join(format!("{stem}.jsonc")).exists() || dir.join(format!("{stem}.json")).exists();
+    let stem = if !has("ragu") && has("nikcli") { "nikcli" } else { "ragu" };
     dir.join(format!("{stem}.json"))
 }
 
@@ -54,9 +56,9 @@ mod tests {
     }
 
     #[test]
-    fn the_ragu_folder_when_it_exists_else_the_nikcli_one_else_the_old_name() {
+    fn the_ragu_folder_when_it_exists_else_the_nikcli_one_else_the_ragu_name() {
         let base = Scratch::new("pick");
-        assert_eq!(app_folder(&base.0), base.0.join("nikcli"));
+        assert_eq!(app_folder(&base.0), base.0.join("ragu"));
         fs::create_dir_all(base.0.join("nikcli")).unwrap();
         assert_eq!(app_folder(&base.0), base.0.join("nikcli"));
         fs::create_dir_all(base.0.join("ragu")).unwrap();
@@ -66,9 +68,9 @@ mod tests {
     }
 
     #[test]
-    fn the_config_file_is_ragu_json_only_when_one_is_there() {
+    fn the_config_file_is_nikcli_json_only_when_that_is_the_one_there() {
         let dir = Scratch::new("config");
-        assert_eq!(config_file(&dir.0), dir.0.join("nikcli.json"));
+        assert_eq!(config_file(&dir.0), dir.0.join("ragu.json"));
         fs::write(dir.0.join("nikcli.json"), "{}").unwrap();
         assert_eq!(config_file(&dir.0), dir.0.join("nikcli.json"));
         fs::write(dir.0.join("ragu.jsonc"), "{}").unwrap();

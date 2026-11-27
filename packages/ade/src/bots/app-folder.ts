@@ -1,8 +1,8 @@
 /**
  * nikcli became ragu, and a user's folders and config files keep their old names until `ragu migrate` moves
  * them. Rule B, as the CLI applies it (`packages/util/src/app-folder.ts`, which ADE cannot import): the ragu
- * one if it exists, else the nikcli one. With neither there yet, the old name, which is where a CLI of before
- * the rename and this one both look.
+ * one if it exists, else the nikcli one. With neither there yet, the ragu name: the CLI gives a machine that never
+ * had nikcli no nikcli folder, and ADE writes where the CLI reads.
  *
  * Every reader asks here; every guard that protects ragu's configuration knows both names.
  */
@@ -25,7 +25,7 @@ export type Exists = (path: string) => Promise<boolean>
 async function first(base: string, names: readonly string[], exists: Exists): Promise<string> {
   const root = base.replace(/[\\/]+$/, "")
   for (const name of names) if (await exists(`${root}/${name}`).catch(() => false)) return name
-  return names[names.length - 1]!
+  return names[0]!
 }
 
 /** `.ragu` or `.nikcli`: the name of the project's own folder under `base`. */

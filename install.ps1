@@ -5,8 +5,9 @@
 #
 # Configuration (env vars, because `iex` cannot forward parameters):
 #   $env:RAGU_VERSION      install a specific version (a `ragu-v<version>` release) instead of the latest
-#   $env:RAGU_INSTALL_DIR  install location (default: $HOME\.nikcli\bin)
+#   $env:RAGU_INSTALL_DIR  install location (default: $HOME\.ragu\bin; first $HOME\.nikcli is copied to $HOME\.ragu)
 #   $env:RAGU_NO_PATH      set to 1 to skip modifying the user PATH
+#   $env:RAGU_OLD_PROGRAMS programs that still write $HOME\.nikcli, comma separated, the copy waits for (default: nikcli,ade-desktop,ade-test)
 #   $env:RAGU_ARCHIVE      path of a release archive on this disk: nothing is downloaded (tests, machines with no network)
 
 # Everything runs inside one function, so that `irm <url> | iex` does not leave this script's helpers, its error preference
@@ -143,10 +144,68 @@ if (-not $localArchive) {
 # Install location
 # ---------------------------------------------------------------------------
 
-# TODO(ragu/migrate-casa, after the user decides where the CLI lives): the default moves from ~\.nikcli\bin to ~\.ragu\bin, and
-# the installer must first copy ~\.nikcli to ~\.ragu: ragu ignores a ~\.nikcli that has a ~\.ragu beside it. Until then it stays here.
 $installDir = $env:RAGU_INSTALL_DIR
-if (-not $installDir) { $installDir = Join-Path $HOME ".nikcli\bin" }
+if (-not $installDir) { $installDir = Join-Path $HOME ".ragu\bin" }
+# A custom folder inside ~\.ragu makes ~\.ragu just the same, so it copies first too (review L5).
+$inRaguHome = $false
+try {
+  $raguHome = [System.IO.Path]::GetFullPath((Join-Path $HOME ".ragu")).TrimEnd("\", "/")
+  $full = [System.IO.Path]::GetFullPath($installDir).TrimEnd("\", "/")
+  $inRaguHome = ($full -ieq $raguHome) -or $full.StartsWith($raguHome + "\", [System.StringComparison]::OrdinalIgnoreCase)
+} catch { }
+if ($inRaguHome) {
+
+  # Ragu reads only ~\.ragu when both folders exist (rule B), so a ~\.ragu that held nothing but `bin` would hide the themes,
+  # habits.md, remote sessions and plugin files of ~\.nikcli. Copy first, make `bin` after. A copy, never a move: a ragu.exe
+  # that is running from ~\.nikcli\bin keeps running. Not copied: `bin` (this installer's own) and `node_modules` (ragu
+  # installs its plugin again when it is missing). What ~\.ragu has already is kept; what ~\.nikcli has and it has not is added.
+  $oldHome = Join-Path $HOME ".nikcli"
+  $newHome = Join-Path $HOME ".ragu"
+  # Nothing missing in ~\.ragu: nothing to copy, and nothing to wait for. Otherwise a program that still writes ~\.nikcli
+  # (nikcli, ADE of before the rename) would put files there after the copy, in a folder ragu ignores: wait for it to be
+  # closed. A ragu is not one of them: `ragu upgrade` runs this installer from a running ragu.
+  $missing = $false
+  if (Test-Path -LiteralPath $oldHome -PathType Container) {
+    foreach ($entry in Get-ChildItem -LiteralPath $oldHome -Force) {
+      if (@("bin", "node_modules") -contains $entry.Name) { continue }
+      if (-not (Test-Path -LiteralPath (Join-Path $newHome $entry.Name))) { $missing = $true }
+    }
+  }
+  if ($missing) {
+    $names = if ($env:RAGU_OLD_PROGRAMS) { $env:RAGU_OLD_PROGRAMS -split "," } else { @("nikcli", "ade-desktop", "ade-test") }
+    $running = @($names | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue })
+    if ($running.Count -gt 0) {
+      Fail "$($running -join ', ') is running and still writes ${oldHome}: close it, then run this installer again (what it writes after the copy would not be read)."
+    }
+  }
+  if ($missing) {
+    $copying = Join-Path $HOME (".ragu.copying." + [System.Guid]::NewGuid().ToString("N"))
+    $copyFailed = $null
+    try {
+      New-Item -ItemType Directory -Path $copying -ErrorAction Stop | Out-Null
+      $copied = 0
+      foreach ($entry in Get-ChildItem -LiteralPath $oldHome -Force) {
+        if (@("bin", "node_modules") -contains $entry.Name) { continue }
+        if (Test-Path -LiteralPath (Join-Path $newHome $entry.Name)) { continue }
+        Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $copying $entry.Name) -Recurse -Force -ErrorAction Stop
+        $copied++
+      }
+      if (-not (Test-Path -LiteralPath $newHome)) {
+        Move-Item -LiteralPath $copying -Destination $newHome -ErrorAction Stop
+      } else {
+        foreach ($entry in Get-ChildItem -LiteralPath $copying -Force) {
+          Move-Item -LiteralPath $entry.FullName -Destination (Join-Path $newHome $entry.Name) -ErrorAction Stop
+        }
+        Remove-Item -LiteralPath $copying -Force -ErrorAction SilentlyContinue
+      }
+      if ($copied -gt 0) { Step "Copied $oldHome to $newHome (the old folder stays)" }
+    } catch {
+      $copyFailed = $_.Exception.Message
+      Remove-Item -LiteralPath $copying -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($copyFailed) { Fail "Could not copy $oldHome to $newHome ($copyFailed): nothing was installed. Set RAGU_INSTALL_DIR to install somewhere else." }
+  }
+}
 $targetExe = Join-Path $installDir "$App.exe"
 $deferredInstall = $false
 
@@ -422,7 +481,8 @@ if ($env:RAGU_NO_PATH -ne "1") {
   if ($null -eq $current) { $current = "" }
   $parts = $current -split ";" | Where-Object { $_ -ne "" }
   if ($parts -notcontains $installDir) {
-    [Environment]::SetEnvironmentVariable("Path", (($parts + $installDir) -join ";"), "User")
+    # First, so that it wins over an older ragu on the PATH (an earlier ~\.nikcli\bin stays until the user cleans it up).
+    [Environment]::SetEnvironmentVariable("Path", ((@($installDir) + $parts) -join ";"), "User")
     Step "Added $installDir to your user PATH"
     Warn "Open a new terminal for the PATH change to take effect"
   } else {
@@ -430,7 +490,7 @@ if ($env:RAGU_NO_PATH -ne "1") {
   }
   # Make it usable immediately in this session too.
   if (($env:Path -split ";") -notcontains $installDir) {
-    $env:Path = "$env:Path;$installDir"
+    $env:Path = "$installDir;$env:Path"
   }
 }
 

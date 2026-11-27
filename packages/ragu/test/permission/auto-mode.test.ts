@@ -64,7 +64,9 @@ describe("AutoMode.route", () => {
     expect(route("edit", "nikcli.json", rule("edit", "allow"))).toBe("classify")
     expect(route("edit", ".husky/pre-commit", rule("edit", "allow"))).toBe("classify")
     expect(route("edit", "../other/file.ts", rule("edit", "allow"))).toBe("classify")
-    expect(route("edit", ".nikcli/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("allow")
+    // Without a worktree to say which folder is in use, neither sandbox root is open (review G1).
+    expect(route("edit", ".ragu/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("classify")
+    expect(route("edit", ".nikcli/.worktrees/loop/src/a.ts", rule("edit", "allow"))).toBe("classify")
   })
 
   it("reviews every delegation and broad network or MCP allows", () => {

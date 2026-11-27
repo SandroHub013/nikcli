@@ -1,3 +1,4 @@
+import { existsSync } from "fs"
 import os from "os"
 import path from "path"
 import type { PermissionRuleset } from "./ruleset"
@@ -89,11 +90,14 @@ export namespace AutoMode {
 
   /**
    * Sub-trees of a protected directory that ragu itself writes to: in the dot folder in use only (rule B,
-   * `app-folder.ts`), the old name when no worktree says which. Opening `.ragu/plans` in a project that has only
-   * `.nikcli` would let the model create `.ragu`, and from the next load rule B would drop `.nikcli` with its denials.
+   * `app-folder.ts`) and only when that folder is THERE already (`dotFolderInUse` is undefined otherwise: no worktree
+   * says which, or the worktree has neither folder yet). Opening `.ragu/plans` in a project that has only `.nikcli`, or
+   * in one the model cannot be told from one that has neither (a directory with no git), would let the model create
+   * `.ragu`, and from the next load rule B would drop `.nikcli` with its denials (review G1): the first one is made
+   * with a review.
    */
-  export function protectedExceptions(dotFolderInUse: string = DOT_FOLDERS[DOT_FOLDERS.length - 1]!) {
-    return [`${dotFolderInUse}/.worktrees`, `${dotFolderInUse}/plans`, ".claude/worktrees"]
+  export function protectedExceptions(dotFolderInUse?: string) {
+    return [...(dotFolderInUse ? [`${dotFolderInUse}/.worktrees`, `${dotFolderInUse}/plans`] : []), ".claude/worktrees"]
   }
 
   export const PROTECTED_FILES: ReadonlySet<string> = new Set([
@@ -182,12 +186,21 @@ export namespace AutoMode {
     const parts = segments(file)
     if (parts.length === 0) return false
     if (PROTECTED_FILE_SET.has(parts[parts.length - 1]!)) return true
-    const exceptions = protectedExceptions(worktree ? path.basename(dotFolder(worktree)) : undefined)
+    const inUse = worktree ? dotFolder(worktree) : undefined
+    const folder = inUse && existsSync(inUse) ? path.basename(inUse) : undefined
+    const exceptions = protectedExceptions(folder)
+    // The dot folder in use is the one at the root of the worktree (second pass, N2): a `.ragu/plans` further down, or through
+    // a link, is another folder, and making a `.ragu` there could hide a `.nikcli` of its own. So what comes before it is
+    // nothing, or the worktree itself (an absolute path).
+    const rootParts = worktree ? segments(worktree) : []
     for (let index = 0; index < parts.length; index++) {
       const rest = parts.slice(index).join("/")
+      const atRoot = index === 0 || (rootParts.length === index && rootParts.every((part, at) => part === parts[at]))
       for (const dir of PROTECTED_DIRECTORIES) {
         if (rest !== dir && !rest.startsWith(dir + "/")) continue
-        const excepted = exceptions.some((exception) => rest === exception || rest.startsWith(exception + "/"))
+        const excepted = exceptions.some(
+          (exception) => (rest === exception || rest.startsWith(exception + "/")) && (atRoot || !(folder && exception.startsWith(folder + "/"))),
+        )
         if (!excepted) return true
       }
     }

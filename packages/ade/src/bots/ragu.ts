@@ -34,8 +34,8 @@ import { currentAgentId } from "../session/legacy-agent-id"
 /** The executable. Same name `session-new/agents.ts` resolves on PATH. */
 export const RAGU_COMMAND = "ragu"
 
-/** A project's own configuration folder when it has none yet: the old name, rule B (`app-folder.ts`). */
-const NEW_PROJECT_DIR = DOT_FOLDERS[DOT_FOLDERS.length - 1]!
+/** A project's own configuration folder when it has none yet: the ragu name, rule B (`app-folder.ts`). */
+const NEW_PROJECT_DIR = DOT_FOLDERS[0]!
 
 /** `.ragu` when the project has one, else `.nikcli`: the folder ragu reads (rule B). */
 export function projectConfigDir(base: string, exists: Exists): Promise<string> {
@@ -254,7 +254,7 @@ export function agentDirs(base: string, scope: AgentScope, dotFolder?: string): 
 export function globalConfigDir(
   home: string,
   platform: "windows" | "posix",
-  name: string = CONFIG_STEMS[CONFIG_STEMS.length - 1]!,
+  name: string = CONFIG_STEMS[0]!,
 ): string {
   return joinPath(globalConfigBase(home, platform), name)
 }

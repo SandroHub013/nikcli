@@ -238,8 +238,10 @@ describe("Profile reminder", () => {
     expect(await Bun.file(target).exists()).toBe(false)
   })
 
-  it("puts the habits file inside the project's .nikcli directory", async () => {
+  it("puts the habits file inside the project's .ragu directory, or its .nikcli one when that is the one it has", async () => {
     const worktree = await makeWorktree()
+    expect(Profile.habitsFile(worktree)).toBe(path.join(worktree, ".ragu", "habits.md"))
+    await fs.mkdir(path.join(worktree, ".nikcli"))
     expect(Profile.habitsFile(worktree)).toBe(path.join(worktree, ".nikcli", "habits.md"))
   })
 })

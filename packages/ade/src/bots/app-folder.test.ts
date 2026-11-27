@@ -14,18 +14,18 @@ import type { DirEntry, Host } from "../host/shell"
 const on = (...present: string[]): Exists => async (path) => present.includes(path.replace(/\\/g, "/"))
 
 describe("rule B in ADE", () => {
-  test("the ragu folder when it exists, else the nikcli one, else the old name", async () => {
+  test("the ragu folder when it exists, else the nikcli one, else the ragu name (as the CLI: branch ragu/migrate-casa)", async () => {
     expect(await dotFolderName("/p", on("/p/.ragu", "/p/.nikcli"))).toBe(".ragu")
     expect(await dotFolderName("/p/", on("/p/.ragu"))).toBe(".ragu")
     expect(await dotFolderName("/p", on("/p/.nikcli"))).toBe(".nikcli")
-    expect(await dotFolderName("/p", on())).toBe(".nikcli")
+    expect(await dotFolderName("/p", on())).toBe(".ragu")
     expect(await appFolderName("C:/Users/x/AppData/Roaming", on("C:/Users/x/AppData/Roaming/ragu"))).toBe("ragu")
-    expect(await appFolderName("C:/Users/x/AppData/Roaming", on())).toBe("nikcli")
+    expect(await appFolderName("C:/Users/x/AppData/Roaming", on())).toBe("ragu")
   })
 
   test("a check that fails is a folder that is not there", async () => {
     const broken: Exists = () => Promise.reject(new Error("EACCES"))
-    expect(await dotFolderName("/p", broken)).toBe(".nikcli")
+    expect(await dotFolderName("/p", broken)).toBe(".ragu")
     expect(await folderExists(undefined)("/p")).toBe(false)
     expect(await folderExists(async () => [])("/p")).toBe(true)
     expect(await folderExists(() => Promise.reject(new Error("ENOENT")))("/p")).toBe(false)
@@ -63,6 +63,9 @@ describe("rule B in ADE", () => {
     expect(posix.indexOf("/home/x/.local/share/ragu/auth.json")).toBeLessThan(
       posix.indexOf("/home/x/.local/share/nikcli/auth.json"),
     )
+    // The home folder too: ~/.ragu (the installers and migrate make it) before ~/.nikcli.
+    expect(posix.indexOf("/home/x/.ragu/auth.json")).toBeGreaterThanOrEqual(0)
+    expect(posix.indexOf("/home/x/.ragu/auth.json")).toBeLessThan(posix.indexOf("/home/x/.nikcli/auth.json"))
   })
 
   test("the project's plugins: .ragu/tui.json when .ragu is there", async () => {

@@ -4,7 +4,8 @@ import path from "path"
 /**
  * nikcli became ragu, and a user's folders and config files keep their old names until `ragu migrate` moves
  * them. Rule B: the ragu one if it exists, else the nikcli one, and never a copy (a user's data folder is
- * gigabytes). With neither there yet, the old name, so a CLI of before the rename and this one share it.
+ * gigabytes). With neither there yet, the ragu name: a machine that never had nikcli gets no nikcli folder, and a
+ * nikcli folder is only ever one a user already has (read, and kept, until `ragu migrate`).
  *
  * Every reader asks here; every guard that protects a user's configuration knows both names
  * (CONFIG_STEMS, DOT_FOLDERS).
@@ -17,7 +18,7 @@ type Exists = (file: string) => boolean
 
 function first(base: string, names: readonly string[], exists: Exists) {
   const found = names.find((name) => exists(path.join(base, name)))
-  return path.join(base, found ?? names[names.length - 1]!)
+  return path.join(base, found ?? names[0]!)
 }
 
 /** `<base>/ragu` or `<base>/nikcli`: a platform folder (XDG, APPDATA, LOCALAPPDATA). */
@@ -30,9 +31,10 @@ export function dotFolder(base: string, exists: Exists = existsSync) {
   return first(base, DOT_FOLDERS, exists)
 }
 
-/** The stem of the config file in `dir`: `ragu` when `ragu.json` or `ragu.jsonc` is there, else `nikcli`. */
+/** The stem of the config file in `dir`: `nikcli` only when a `nikcli.json(c)` is there and no `ragu.json(c)`, else `ragu`. */
 export function configStem(dir: string, exists: Exists = existsSync): ConfigStem {
-  return exists(path.join(dir, "ragu.jsonc")) || exists(path.join(dir, "ragu.json")) ? "ragu" : "nikcli"
+  if (exists(path.join(dir, "ragu.jsonc")) || exists(path.join(dir, "ragu.json"))) return "ragu"
+  return exists(path.join(dir, "nikcli.jsonc")) || exists(path.join(dir, "nikcli.json")) ? "nikcli" : "ragu"
 }
 
 /** `<dir>/ragu.json` or `<dir>/nikcli.json`, by [`configStem`]. */

@@ -67,6 +67,7 @@ describe("where the folders are", () => {
       cache: path.join("C:/L", "Cache"),
       config: "C:/R",
       state: path.join("C:/L", "State"),
+      home: "C:/Users/u",
     })
   })
 
@@ -76,6 +77,7 @@ describe("where the folders are", () => {
       cache: path.join("/home/u", ".cache"),
       config: path.join("/home/u", ".config"),
       state: path.join("/home/u", ".local", "state"),
+      home: "/home/u",
     })
   })
 })
@@ -220,7 +222,7 @@ describe("--apply", () => {
     db.close(false)
     const report = await Migrate.run({ roots, apply: true, deps: quiet })
     expect(report.blocked).toBeUndefined()
-    const moved = path.join(roots.data, "ragu", "nikcli.db")
+    const moved = path.join(roots.data, "ragu", "ragu.db")
     expect(fs.existsSync(`${moved}-wal`) ? fs.statSync(`${moved}-wal`).size : 0).toBe(0)
     const read = new Database(moved, { readonly: true })
     expect(read.query("SELECT count(*) AS n FROM t").get()).toEqual({ n: 3 })
@@ -257,7 +259,7 @@ describe("--apply", () => {
     const report = await Migrate.run({ roots, apply: true, deps: quiet })
     expect(report.blocked).toBeUndefined()
     expect(report.applied).toBe(true)
-    const moved = path.join(roots.data, "ragu", "nikcli.db")
+    const moved = path.join(roots.data, "ragu", "ragu.db")
     expect(fs.existsSync(`${moved}-wal`) ? fs.statSync(`${moved}-wal`).size : 0).toBe(0)
     const read = new Database(moved, { readonly: true })
     expect(read.query("SELECT count(*) AS n FROM t").get()).toEqual({ n: 3 })
@@ -358,6 +360,7 @@ describe("--rollback", () => {
     expect(dry.steps.every((step) => step.status === "move")).toBe(true)
     const undone = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(undone.applied).toBe(true)
+    // The copy of nikcli.json as ragu.json (N5) goes with the rollback (review M1): the tree is what it was.
     expect(kept(tree(root))).toEqual(before)
   })
 

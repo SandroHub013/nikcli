@@ -1713,8 +1713,8 @@ mod tests {
     fn the_plugin_goes_in_the_folder_ragu_reads_and_comes_out_of_either() {
         let (dir, home, config) = fake_home("rule-b");
         let ragu = target("ragu").unwrap();
-        // Neither folder yet, or only the old one: `nikcli`, where the plugin of before the rename is, not `ragu`.
-        assert_eq!(path_under(ragu.base, &config, ragu.script), config.join("nikcli").join("plugin").join("tui").join(PLUGIN_NAME));
+        // Neither folder yet: `ragu`. Only the old one: `nikcli`, where the plugin of before the rename is.
+        assert_eq!(path_under(ragu.base, &config, ragu.script), config.join("ragu").join("plugin").join("tui").join(PLUGIN_NAME));
         install_everywhere(&home, &config);
         assert_eq!(path_under(ragu.base, &config, ragu.script), config.join("nikcli").join("plugin").join("tui").join(PLUGIN_NAME));
         // With a `ragu` folder, there.

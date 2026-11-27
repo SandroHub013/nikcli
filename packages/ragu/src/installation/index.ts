@@ -1,5 +1,6 @@
 import path from "path"
 import { $ } from "bun"
+import { DOT_FOLDERS } from "@ragu/util/app-folder"
 import { Flag } from "@ragu/util/flag"
 import { bunUtils } from "@/bun"
 import { Context, Effect, Layer } from "effect"
@@ -39,9 +40,13 @@ export namespace Installation {
     return bunUtils.isStandaloneExecutable
   }
 
+  /** Whether `execPath` sits in a folder the install scripts use: `~/.ragu/bin`, `~/.nikcli/bin` (an older install), `~/.local/bin`. */
+  export function installedByScript(execPath: string) {
+    return [...DOT_FOLDERS, ".local"].some((dir) => execPath.includes(path.join(dir, "bin")))
+  }
+
   async function methodImpl(): Promise<Method> {
-    if (process.execPath.includes(path.join(".nikcli", "bin"))) return "curl"
-    if (process.execPath.includes(path.join(".local", "bin"))) return "curl"
+    if (installedByScript(process.execPath)) return "curl"
     const exec = process.execPath.toLowerCase()
 
     const checks = [
