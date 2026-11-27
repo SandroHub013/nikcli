@@ -1,5 +1,6 @@
 import { Option } from "effect"
 import { EOL } from "os"
+import path from "path"
 import { Runtime } from "../framework/runtime"
 import { Commands } from "../commands"
 import { Migrate } from "@/migrate/migrate"
@@ -25,7 +26,8 @@ function testProcesses(): Partial<Migrate.Deps> {
 export default Runtime.handler(Commands.commands["migrate"], async (input) => {
   const apply = Option.getOrUndefined(input["apply"]) === true
   const back = Option.getOrUndefined(input["rollback"]) === true
-  const roots = Migrate.roots()
+  const also = Option.getOrUndefined(input["also"])
+  const roots = { ...Migrate.roots(), ...(also ? { extra: also.split(path.delimiter).filter(Boolean) } : {}) }
   const deps = testProcesses()
   const report = back ? await Migrate.rollback({ roots, apply, deps }) : await Migrate.run({ roots, apply, deps })
   // A dry run only says what `--apply` would find: it fails nothing.
@@ -59,6 +61,16 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     const say = home.copied ? "copied" : home.error ? "NOT copied" : home.status === "done" ? "already there" : "will copy"
     out(`  ${home.kind.padEnd(7)} ${home.from} → ${home.to}: ${say} (${names}${left})`)
   }
+  for (const file of report.settings ?? []) {
+    const say = file.error
+      ? "NOT copied"
+      : file.status === "done"
+        ? "copied"
+        : file.status === "ignored"
+          ? `ignored: ${path.basename(file.to)} is read, this one is not`
+          : "will copy"
+    out(`  settings ${file.from} → ${file.to}: ${say}`)
+  }
   for (const warning of report.warnings) out(`note: ${warning}`)
   if (report.backup)
     out(`  backup of auth.json and the configs: ${report.backup} (it holds secrets: delete it once you have checked)`)
@@ -76,7 +88,7 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     return
   }
   const homeTodo = report.home?.status === "copy" || report.home?.status === "merge"
-  if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move" || homeTodo))
+  if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move" || homeTodo || report.settings?.some((file) => file.status === "copy")))
     out(`run it again with --apply to ${back ? "rename them back" : "move them"}; undo with: ragu migrate --rollback --apply`)
   if (report.applied && !back) out("done. To undo: ragu migrate --rollback --apply")
 })

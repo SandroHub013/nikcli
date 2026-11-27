@@ -124,6 +124,24 @@ describe("ragu migrate, the command", () => {
     expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
   }, 120_000)
 
+  test("the user's own nikcli.json: a line each, --also adds a folder, --apply copies it to ragu.json and the old stays", () => {
+    const { home, roaming } = fakeHome()
+    const favorites = path.join(home, "Favorites")
+    fs.mkdirSync(favorites)
+    fs.writeFileSync(path.join(favorites, "nikcli.json"), '{"model":"private-model-name"}')
+    fs.writeFileSync(path.join(home, "nikcli.json"), "{}")
+    const dry = cli(home, ["--also", favorites])
+    expect(dry.out).toMatch(/settings\s+.*nikcli\.json → .*ragu\.json: will copy/)
+    expect(dry.out.match(/settings /g)?.length).toBe(3)
+    expect(dry.out).not.toContain("private-model-name")
+
+    const applied = cli(home, ["--apply", "--also", favorites])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/settings\s+.*ragu\.json: copied/)])
+    expect(fs.readFileSync(path.join(favorites, "ragu.json"), "utf8")).toBe('{"model":"private-model-name"}')
+    expect(fs.existsSync(path.join(favorites, "nikcli.json"))).toBe(true)
+    expect(fs.existsSync(path.join(roaming, "ragu", "ragu.json"))).toBe(true)
+  }, 120_000)
+
   test("--apply with ADE running stops, names it, and moves nothing", () => {
     const { home } = fakeHome()
     const before = print(home)

@@ -554,6 +554,12 @@ const SpecMigrate = Spec.make("migrate", {
       Flag.optional,
     ),
     json: Flag.boolean("json").pipe(Flag.withDescription("emit the report as JSON"), Flag.optional),
+    also: Flag.string("also").pipe(
+      Flag.withDescription(
+        "other folders that hold your own nikcli.json, to copy to ragu.json (separated by " + (process.platform === "win32" ? ";" : ":") + ")",
+      ),
+      Flag.optional,
+    ),
   },
 })
 

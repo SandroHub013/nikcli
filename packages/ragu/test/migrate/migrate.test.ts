@@ -360,7 +360,8 @@ describe("--rollback", () => {
     expect(dry.steps.every((step) => step.status === "move")).toBe(true)
     const undone = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(undone.applied).toBe(true)
-    expect(kept(tree(root))).toEqual(before)
+    // The copy of nikcli.json as ragu.json (N5) is a copy: it stays, beside the nikcli.json that never moved.
+    expect(kept(tree(root))).toEqual({ ...before, "Roaming/nikcli/ragu.json": before["Roaming/nikcli/nikcli.json"]! })
   })
 
   test("a ragu folder without migrate's mark is not rolled back", async () => {

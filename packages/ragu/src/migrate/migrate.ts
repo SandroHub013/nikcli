@@ -3,6 +3,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { MigrateHome } from "./home"
+import { MigrateSettings } from "./settings"
 
 /**
  * `ragu migrate`: renames a user's nikcli folders (data, cache, config, state) to ragu, once. Until it runs,
@@ -40,6 +41,8 @@ export namespace Migrate {
   export type Roots = Record<Kind, string> & {
     /** The user's home: `~/.nikcli` is copied to `~/.ragu` there. */
     readonly home?: string
+    /** Other folders the user's own global config files are in (`--also`): `nikcli.json` is copied to `ragu.json` there too. */
+    readonly extra?: string[]
   }
 
   export type Status = "move" | "done" | "both" | "none" | "unmarked"
@@ -79,6 +82,8 @@ export namespace Migrate {
     readonly database?: DbStep
     /** `~/.nikcli` to `~/.ragu`: a copy, after the renames; a step apart because it is not a rename. */
     readonly home?: MigrateHome.Plan
+    /** The user's own global `nikcli.json(c)` files and their `ragu.json(c)` copies: a copy, checked, after the renames. */
+    readonly settings?: MigrateSettings.Step[]
     readonly applied: boolean
     /** The folders and the database under their new name when it returned; after a stop, those it could not put back. */
     readonly moved: MoveKind[]
@@ -102,6 +107,8 @@ export namespace Migrate {
     rename(from: string, to: string): Promise<void>
     /** Copies a file or a folder with all it holds (`~/.nikcli` entries to `~/.ragu`). */
     copyDir(from: string, to: string): Promise<void>
+    /** Copies one file (`nikcli.json` to `ragu.json`). */
+    copyFile(from: string, to: string): Promise<void>
     isAlive(pid: number): boolean
     now(): Date
   }
@@ -239,6 +246,7 @@ export namespace Migrate {
       processes: async () => listProcesses(),
       rename: (from, to) => fs.promises.rename(from, to),
       copyDir: (from, to) => fs.promises.cp(from, to, { recursive: true, errorOnExist: true }),
+      copyFile: (from, to) => fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL),
       isAlive: (pid) => {
         try {
           process.kill(pid, 0)
@@ -457,6 +465,18 @@ export namespace Migrate {
     }
   }
 
+  /** The folders that may hold the user's own config files, where they are now and where they will be after the run. */
+  function settingsPlaces(roots: Roots, steps: Step[]): MigrateSettings.Place[] {
+    const config = steps.find((step) => step.kind === "config")!
+    const places: MigrateSettings.Place[] = [{ now: config.status === "move" ? config.from : config.to, final: config.to }]
+    if (roots.home) {
+      places.push({ now: roots.home, final: roots.home })
+      places.push({ now: path.join(roots.home, ".ragu"), final: path.join(roots.home, ".ragu") })
+    }
+    for (const dir of roots.extra ?? []) places.push({ now: dir, final: dir })
+    return places
+  }
+
   const kinds = (steps: Move[]) => [...new Set(steps.map((step) => step.kind))]
 
   export async function run(input: { roots: Roots; apply: boolean; deps?: Partial<Deps> }): Promise<Report> {
@@ -467,14 +487,19 @@ export namespace Migrate {
     const home = input.roots.home ? MigrateHome.plan(input.roots.home) : undefined
     const homeTodo = home?.status === "copy" || home?.status === "merge"
     const moves = steps.filter((step) => step.status === "move")
+    const places = settingsPlaces(input.roots, steps)
+    const settings = MigrateSettings.plan(places)
+    const settingsTodo = settings.some((step) => step.status === "copy")
+    // What every return carries: the plan of the steps that are not renames.
+    const extras = { ...(home ? { home } : {}), settings }
     const check = liveCheck(input.roots, deps)
     const blocked = await check()
-    if (blocked) return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], blocked, warnings }
-    if (!input.apply || (moves.length === 0 && database.status !== "move" && !homeTodo))
-      return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], warnings }
+    if (blocked) return { steps, database, ...extras, applied: false, moved: [], blocked, warnings }
+    if (!input.apply || (moves.length === 0 && database.status !== "move" && !homeTodo && !settingsTodo))
+      return { steps, database, ...extras, applied: false, moved: [], warnings }
 
     const busy = checkpoint(database.from)
-    if (busy) return { steps, database, ...(home ? { home } : {}), applied: false, moved: [], blocked: { reason: busy }, warnings }
+    if (busy) return { steps, database, ...extras, applied: false, moved: [], blocked: { reason: busy }, warnings }
     // The backup is of what the folders' rename carries along: with only the database to rename there is none.
     const saved = moves.length > 0 ? backup(input.roots, steps, deps.now()) : undefined
     const dbMark = path.join(path.dirname(database.to), DB_MARK)
@@ -492,7 +517,7 @@ export namespace Migrate {
       return {
         steps,
         database,
-        ...(home ? { home } : {}),
+        ...extras,
         applied: false,
         moved: kinds(result.moved),
         blocked: result.blocked,
@@ -505,10 +530,15 @@ export namespace Migrate {
     const copied = home && homeTodo ? await MigrateHome.copy(home, deps.copyDir) : home
     if (copied?.error)
       warnings.push(`${copied.from} was not copied to ${copied.to}: ${copied.error}. ${copied.to} was not made, so ${copied.from} is still the one ragu reads: run migrate again once the cause is gone.`)
+    // The config files last: the folders are renamed by now, so they are read where they are, and ~/.ragu is made.
+    const copiedSettings = await MigrateSettings.copy(MigrateSettings.plan(settingsPlaces(input.roots, steps).map((place) => ({ now: place.final, final: place.final }))), deps.copyFile)
+    for (const step of copiedSettings)
+      if (step.error) warnings.push(`${step.from} was not copied to ${step.to}: ${step.error}`)
     return {
       steps,
       database,
       ...(copied ? { home: copied } : {}),
+      settings: copiedSettings,
       applied: true,
       moved: kinds(result.moved),
       ...(backupAt ? { backup: backupAt } : {}),
