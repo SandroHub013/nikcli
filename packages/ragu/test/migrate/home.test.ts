@@ -97,6 +97,33 @@ describe("the dry run", () => {
   })
 })
 
+/*
+ * Second pass, M3: a nikcli or an ADE of before the rename that goes on running writes into ~/.nikcli after the copy, and
+ * ragu reads ~/.ragu. The plan now compares the two folders, file by file and by name, and says which files are newer in
+ * ~/.nikcli or only there. Names only, at most twenty; nothing is copied, nothing is printed of what a file holds.
+ */
+describe("what ~/.nikcli gained after the copy", () => {
+  test("a file newer in ~/.nikcli, or only there at any depth, is named; the run does not copy it", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    const later = new Date(Date.now() + 60_000)
+    fs.writeFileSync(path.join(home, ".nikcli", "habits.md"), "- written after the copy, secret-late-text")
+    fs.utimesSync(path.join(home, ".nikcli", "habits.md"), later, later)
+    fs.writeFileSync(path.join(home, ".nikcli", "remote-sessions", "s2.json"), "{}")
+    const dry = await Migrate.run({ roots, apply: false, deps: quiet })
+    expect(dry.home?.status).toBe("done")
+    expect([...(dry.home?.stale ?? [])].sort()).toEqual(["habits.md", "remote-sessions/s2.json"])
+    expect(JSON.stringify(dry)).not.toContain("secret-late-text")
+    expect(fs.existsSync(path.join(home, ".ragu", "remote-sessions", "s2.json"))).toBe(false)
+  })
+
+  test("nothing gained: nothing is said", async () => {
+    const { roots } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    expect((await Migrate.run({ roots, apply: false, deps: quiet })).home?.stale ?? []).toEqual([])
+  })
+})
+
 describe("--apply", () => {
   test("copies the entries to ~/.ragu, leaves bin and node_modules, and leaves ~/.nikcli as it was", async () => {
     const { roots, home } = machine()

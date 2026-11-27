@@ -71,6 +71,8 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
       out(`  ${home.kind.padEnd(7)} ${home.from} → ${home.to}: ${say} (${names}${left})`)
     }
   }
+  if (home?.stale?.length)
+    out(`  home    CHECK: ${home.stale.join(", ")} is newer in ${home.from} or only there, and ragu reads ${home.to}: something still writes the old folder (nikcli or ADE of before the rename). Close it; migrate copies nothing of this.`)
   for (const file of report.settings ?? []) {
     if (back) {
       out(`  settings ${file.to}: ${file.status === "removed" ? "removed (it was the copy)" : file.status === "kept" ? "KEPT, it changed since the copy: it is the one ragu reads" : "will remove (the copy of nikcli.json)"}`)

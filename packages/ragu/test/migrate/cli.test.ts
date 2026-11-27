@@ -122,6 +122,14 @@ describe("ragu migrate, the command", () => {
     expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("private habit text")
     expect(fs.existsSync(path.join(home, ".ragu", "bin"))).toBe(false)
     expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
+
+    // A file the old folder gained after the copy is named, never its contents (review M3, second pass).
+    fs.mkdirSync(path.join(home, ".nikcli", "themes"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".nikcli", "themes", "late.json"), "late private text")
+    const again = cli(home, [])
+    expect(again.out).toContain("themes/late.json")
+    expect(again.out).toContain("CHECK")
+    expect(again.out).not.toContain("late private text")
   }, 120_000)
 
   test("the user's own nikcli.json: a line each, --also adds a folder, --apply copies it to ragu.json and the old stays", () => {

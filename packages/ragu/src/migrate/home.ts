@@ -34,6 +34,11 @@ export namespace MigrateHome {
     readonly copied?: string[]
     /** After `--apply`: why the copy failed; `~/.ragu` was not made. */
     readonly error?: string
+    /**
+     * Files (names, at any depth, at most twenty) that are newer in `~/.nikcli` than in `~/.ragu`, or only there, in the
+     * entries both have: a nikcli or an ADE of before the rename still writing the old folder (second pass, M3).
+     */
+    readonly stale?: string[]
     /** After `--rollback --apply`: the entries removed, and those kept because they are no longer what migrate copied. */
     readonly removed?: string[]
     readonly kept?: string[]
@@ -48,7 +53,37 @@ export namespace MigrateHome {
     const entries = names.filter((name) => !skipped.includes(name) && !fs.existsSync(path.join(to, name)))
     const there = fs.existsSync(to)
     const status: Status = entries.length === 0 ? (there ? "done" : "none") : there ? "merge" : "copy"
-    return { kind: "home", from, to, status, entries, skipped }
+    const stale = there ? gained(from, to, names.filter((name) => !skipped.includes(name))) : []
+    return { kind: "home", from, to, status, entries, skipped, ...(stale.length ? { stale } : {}) }
+  }
+
+  const STALE_LIMIT = 20
+  /** Files under `names` in `from` that `to` lacks, or has older (by more than a second: a copy is made after its original). */
+  function gained(from: string, to: string, names: string[]): string[] {
+    const out: string[] = []
+    const walk = (relative: string) => {
+      if (out.length >= STALE_LIMIT) return
+      const old = path.join(from, relative)
+      const now = path.join(to, relative)
+      let stat: fs.Stats
+      try {
+        stat = fs.lstatSync(old)
+      } catch {
+        return
+      }
+      if (stat.isDirectory()) {
+        if (!fs.existsSync(now)) return void (relative.includes("/") && out.push(relative + "/"))
+        for (const name of fs.readdirSync(old)) walk(relative + "/" + name)
+        return
+      }
+      try {
+        if (stat.mtimeMs > fs.lstatSync(now).mtimeMs + 1000) out.push(relative)
+      } catch {
+        out.push(relative)
+      }
+    }
+    for (const name of names) if (fs.existsSync(path.join(to, name))) walk(name)
+    return out.map((file) => file.replace(/^\//, ""))
   }
 
   /** Makes the copy beside, then puts it in place; on any failure the copy beside is removed and `~/.ragu` is not made. */
