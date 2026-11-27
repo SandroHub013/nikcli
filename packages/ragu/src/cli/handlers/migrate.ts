@@ -71,6 +71,10 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
           : "will copy"
     out(`  settings ${file.from} → ${file.to}: ${say}`)
   }
+  for (const left of report.leftovers ?? []) {
+    out(`  leftover ${left.path} (the ragu one is read): ${left.verdict === "can-go" ? "can go" : "check first"}: ${left.why}`)
+  }
+  if (report.leftovers?.length) out("note: migrate deletes none of these; delete one by hand when you have looked at it")
   for (const warning of report.warnings) out(`note: ${warning}`)
   if (report.backup)
     out(`  backup of auth.json and the configs: ${report.backup} (it holds secrets: delete it once you have checked)`)

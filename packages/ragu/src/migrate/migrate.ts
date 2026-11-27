@@ -3,6 +3,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { MigrateHome } from "./home"
+import { MigrateLeftovers } from "./leftovers"
 import { MigrateSettings } from "./settings"
 
 /**
@@ -84,6 +85,8 @@ export namespace Migrate {
     readonly home?: MigrateHome.Plan
     /** The user's own global `nikcli.json(c)` files and their `ragu.json(c)` copies: a copy, checked, after the renames. */
     readonly settings?: MigrateSettings.Step[]
+    /** The nikcli folders that sit beside a ragu one: left alone, and said whether they can go (never deleted here). */
+    readonly leftovers?: MigrateLeftovers.Leftover[]
     readonly applied: boolean
     /** The folders and the database under their new name when it returned; after a stop, those it could not put back. */
     readonly moved: MoveKind[]
@@ -491,7 +494,8 @@ export namespace Migrate {
     const settings = MigrateSettings.plan(places)
     const settingsTodo = settings.some((step) => step.status === "copy")
     // What every return carries: the plan of the steps that are not renames.
-    const extras = { ...(home ? { home } : {}), settings }
+    const leftovers = MigrateLeftovers.find(steps, deps.now())
+    const extras = { ...(home ? { home } : {}), settings, leftovers }
     const check = liveCheck(input.roots, deps)
     const blocked = await check()
     if (blocked) return { steps, database, ...extras, applied: false, moved: [], blocked, warnings }
@@ -539,6 +543,7 @@ export namespace Migrate {
       database,
       ...(copied ? { home: copied } : {}),
       settings: copiedSettings,
+      leftovers,
       applied: true,
       moved: kinds(result.moved),
       ...(backupAt ? { backup: backupAt } : {}),
