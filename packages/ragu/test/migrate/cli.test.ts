@@ -142,6 +142,20 @@ describe("ragu migrate, the command", () => {
     expect(fs.existsSync(path.join(roaming, "ragu", "ragu.json"))).toBe(true)
   }, 120_000)
 
+  test("a copy that could not be made is not \"done\": exit 1, with the folders still moved (review L6)", () => {
+    const { home } = fakeHome()
+    fs.writeFileSync(path.join(home, "nikcli.json"), "{ not json")
+    const applied = cli(home, ["--apply"])
+    expect(applied.out).toContain("NOT copied")
+    expect(applied.code).toBe(1)
+    // The renames are done all the same: they are the user's data, safe, and the run says what is left.
+    expect(fs.existsSync(path.join(home, "AppData", "Local", "ragu", "storage", "s.json"))).toBe(true)
+    expect(applied.out).not.toContain("done. To undo")
+    expect(applied.out).toContain("To undo: ragu migrate --rollback --apply")
+    const json = cli(home, ["--apply", "--json"])
+    expect(json.code).toBe(1)
+  }, 120_000)
+
   test("--apply with ADE running stops, names it, and moves nothing", () => {
     const { home } = fakeHome()
     const before = print(home)

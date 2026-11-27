@@ -32,10 +32,13 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
   const report = back ? await Migrate.rollback({ roots, apply, deps }) : await Migrate.run({ roots, apply, deps })
   // A dry run only says what `--apply` would find: it fails nothing.
   const failed = apply && report.blocked !== undefined
+  // A copy that could not be made (home folder, config file) leaves the run incomplete: the renames stay done, and a script
+  // that checks the exit code must not take it for finished (review L6).
+  const copyFailed = apply && !back && (report.home?.error !== undefined || (report.settings ?? []).some((file) => file.error !== undefined))
 
   if (Option.getOrUndefined(input["json"])) {
     process.stdout.write(JSON.stringify(report, null, 2) + EOL)
-    process.exit(failed ? 1 : 0)
+    process.exit(failed || copyFailed ? 1 : 0)
   }
 
   const out = (line: string) => process.stdout.write(line + EOL)
@@ -106,5 +109,9 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     out("--apply removes only the copies migrate made, and keeps any that changed since")
   if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move" || homeTodo || report.settings?.some((file) => file.status === "copy")))
     out(`run it again with --apply to ${back ? "rename them back" : "move them"}; undo with: ragu migrate --rollback --apply`)
+  if (report.applied && !back && copyFailed) {
+    out("NOT complete: a copy failed (see the notes above); the folders that were renamed stay renamed. To undo: ragu migrate --rollback --apply")
+    process.exit(1)
+  }
   if (report.applied && !back) out("done. To undo: ragu migrate --rollback --apply")
 })
