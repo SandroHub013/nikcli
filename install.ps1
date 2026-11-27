@@ -7,6 +7,7 @@
 #   $env:RAGU_VERSION      install a specific version (a `ragu-v<version>` release) instead of the latest
 #   $env:RAGU_INSTALL_DIR  install location (default: $HOME\.ragu\bin; first $HOME\.nikcli is copied to $HOME\.ragu)
 #   $env:RAGU_NO_PATH      set to 1 to skip modifying the user PATH
+#   $env:RAGU_OLD_PROGRAMS programs that still write $HOME\.nikcli, comma separated, the copy waits for (default: nikcli,ade-desktop,ade-test)
 #   $env:RAGU_ARCHIVE      path of a release archive on this disk: nothing is downloaded (tests, machines with no network)
 
 # Everything runs inside one function, so that `irm <url> | iex` does not leave this script's helpers, its error preference
@@ -144,8 +145,15 @@ if (-not $localArchive) {
 # ---------------------------------------------------------------------------
 
 $installDir = $env:RAGU_INSTALL_DIR
-if (-not $installDir) {
-  $installDir = Join-Path $HOME ".ragu\bin"
+if (-not $installDir) { $installDir = Join-Path $HOME ".ragu\bin" }
+# A custom folder inside ~\.ragu makes ~\.ragu just the same, so it copies first too (review L5).
+$inRaguHome = $false
+try {
+  $raguHome = [System.IO.Path]::GetFullPath((Join-Path $HOME ".ragu")).TrimEnd("\", "/")
+  $full = [System.IO.Path]::GetFullPath($installDir).TrimEnd("\", "/")
+  $inRaguHome = ($full -ieq $raguHome) -or $full.StartsWith($raguHome + "\", [System.StringComparison]::OrdinalIgnoreCase)
+} catch { }
+if ($inRaguHome) {
 
   # Ragu reads only ~\.ragu when both folders exist (rule B), so a ~\.ragu that held nothing but `bin` would hide the themes,
   # habits.md, remote sessions and plugin files of ~\.nikcli. Copy first, make `bin` after. A copy, never a move: a ragu.exe
@@ -153,7 +161,24 @@ if (-not $installDir) {
   # installs its plugin again when it is missing). What ~\.ragu has already is kept; what ~\.nikcli has and it has not is added.
   $oldHome = Join-Path $HOME ".nikcli"
   $newHome = Join-Path $HOME ".ragu"
+  # Nothing missing in ~\.ragu: nothing to copy, and nothing to wait for. Otherwise a program that still writes ~\.nikcli
+  # (nikcli, ADE of before the rename) would put files there after the copy, in a folder ragu ignores: wait for it to be
+  # closed. A ragu is not one of them: `ragu upgrade` runs this installer from a running ragu.
+  $missing = $false
   if (Test-Path -LiteralPath $oldHome -PathType Container) {
+    foreach ($entry in Get-ChildItem -LiteralPath $oldHome -Force) {
+      if (@("bin", "node_modules") -contains $entry.Name) { continue }
+      if (-not (Test-Path -LiteralPath (Join-Path $newHome $entry.Name))) { $missing = $true }
+    }
+  }
+  if ($missing) {
+    $names = if ($env:RAGU_OLD_PROGRAMS) { $env:RAGU_OLD_PROGRAMS -split "," } else { @("nikcli", "ade-desktop", "ade-test") }
+    $running = @($names | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue })
+    if ($running.Count -gt 0) {
+      Fail "$($running -join ', ') is running and still writes ${oldHome}: close it, then run this installer again (what it writes after the copy would not be read)."
+    }
+  }
+  if ($missing) {
     $copying = Join-Path $HOME (".ragu.copying." + [System.Guid]::NewGuid().ToString("N"))
     $copyFailed = $null
     try {

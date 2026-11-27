@@ -61,6 +61,11 @@ function bashInstall(home: string, extra: Record<string, string> = {}, shim?: st
   const binary = path.join(home, "fake-ragu")
   fs.writeFileSync(binary, "new binary")
   const env = cleanEnv(home, extra)
+  // No program is running unless a test says so: the machine that runs the tests may have ADE open.
+  const quiet = path.join(home, "quiet")
+  fs.mkdirSync(quiet, { recursive: true })
+  fs.writeFileSync(path.join(quiet, "pgrep"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  env.PATH = quiet.replaceAll("\\", "/") + path.delimiter + env.PATH
   if (shim) env.PATH = shim + path.delimiter + env.PATH
   const run = Bun.spawnSync(["bash", "./install", "--binary", binary.replaceAll("\\", "/"), "--no-modify-path"], { cwd: ROOT, env })
   return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() }
@@ -119,6 +124,65 @@ describe("install (bash)", () => {
     expect(fs.existsSync(path.join(home, "elsewhere", exe))).toBe(true)
   })
 
+  /*
+   * Review M3: a program that still writes ~/.nikcli (nikcli, ADE of before the rename) would put files there after the
+   * copy, in a folder ragu ignores. So the copy waits for it to be closed. A ragu is not one of them: `ragu upgrade` runs
+   * this installer from a running ragu. With nothing to copy (a second run) nothing is asked.
+   */
+  const pgrepShim = (home: string, names: string[]) => {
+    const shim = path.join(home, "shim")
+    fs.mkdirSync(shim, { recursive: true })
+    const cases = names.map((name) => `*${name}*) echo 4242; exit 0;;`).join(" ")
+    fs.writeFileSync(path.join(shim, "pgrep"), `#!/bin/sh
+case "$*" in ${cases} esac
+exit 1
+`, { mode: 0o755 })
+    return shim.replaceAll("\\", "/")
+  }
+
+  bashIt("nikcli or ADE running: it stops before copying, names the program, and makes nothing", () => {
+    const home = fakeHome()
+    const before = tree(path.join(home, ".nikcli"))
+    for (const name of ["nikcli", "ade-desktop", "ade-test"]) {
+      const run = bashInstall(home, {}, pgrepShim(home, [name]))
+      expect([name, run.code === 0]).toEqual([name, false])
+      expect(run.out).toContain(name)
+    }
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".ragu"))).toEqual([])
+    expect(tree(path.join(home, ".nikcli"))).toEqual(before)
+  })
+
+  bashIt("nothing missing in ~/.ragu: a program running does not stop it; a ragu running does not either", () => {
+    const home = fakeHome()
+    expect(bashInstall(home).code).toBe(0)
+    expect(bashInstall(home, {}, pgrepShim(home, ["nikcli"])).code).toBe(0)
+    fs.rmSync(path.join(home, ".ragu"), { recursive: true, force: true })
+    expect(bashInstall(home, {}, pgrepShim(home, ["ragu"])).code).toBe(0)
+    expect(fs.existsSync(path.join(home, ".ragu", "habits.md"))).toBe(true)
+  })
+
+  /* Review L5: RAGU_INSTALL_DIR inside ~/.ragu makes ~/.ragu just the same. */
+  bashIt("with RAGU_INSTALL_DIR inside ~/.ragu, the copy is made first", () => {
+    const home = fakeHome()
+    const run = bashInstall(home, { RAGU_INSTALL_DIR: path.join(home, ".ragu", "bin").replaceAll("\\", "/") })
+    expect(run.code).toBe(0)
+    expect(fs.existsSync(path.join(home, ".ragu", "habits.md"))).toBe(true)
+    expect(fs.existsSync(path.join(home, ".ragu", "bin", exe))).toBe(true)
+  })
+
+  /* Review L7: a copy that cannot be put in place leaves nothing beside. */
+  bashIt("a failed merge into ~/.ragu leaves no .ragu.copying folder", () => {
+    const home = fakeHome()
+    fs.mkdirSync(path.join(home, ".ragu"))
+    const shim = path.join(home, "shim")
+    fs.mkdirSync(shim)
+    fs.writeFileSync(path.join(shim, "mv"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    const run = bashInstall(home, {}, shim.replaceAll("\\", "/"))
+    expect(run.code).not.toBe(0)
+    expect(fs.readdirSync(home).filter((name) => name.startsWith(".ragu.copying"))).toEqual([])
+  })
+
   bashIt("no ~/.nikcli at all: only ~/.ragu/bin", () => {
     const home = fakeHome({})
     const run = bashInstall(home)
@@ -129,7 +193,7 @@ describe("install (bash)", () => {
 
 const winIt = process.platform === "win32" ? test : test.skip
 
-function psInstall(home: string) {
+function psInstall(home: string, extra: Record<string, string> = {}) {
   const stage = path.join(home, "stage", "ragu-code-windows-x64", "bin")
   fs.mkdirSync(stage, { recursive: true })
   fs.copyFileSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe"), path.join(stage, "ragu.exe"))
@@ -141,12 +205,40 @@ function psInstall(home: string) {
   expect(packed.exitCode).toBe(0)
   const run = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "install.ps1")], {
     cwd: ROOT,
-    env: cleanEnv(home, { RAGU_ARCHIVE: zip, RAGU_NO_PATH: "1" }),
+    // The programs it waits for are named by RAGU_OLD_PROGRAMS (default: nikcli, ade-desktop, ade-test): none by default here, as the
+    // machine that runs the tests may have ADE open.
+    env: cleanEnv(home, { RAGU_ARCHIVE: zip, RAGU_NO_PATH: "1", RAGU_OLD_PROGRAMS: "ragu-test-no-such-program", ...extra }),
   })
   return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() }
 }
 
 describe("install.ps1", () => {
+  /* Review M3, as in the bash installer: a program that still writes ~/.nikcli stops the copy, and nothing is made. */
+  winIt("a program that still writes ~/.nikcli, running: it stops before copying, and says which", () => {
+    const home = fakeHome()
+    const fake = path.join(home, "fake-old", "ragu-test-old.exe")
+    fs.mkdirSync(path.dirname(fake), { recursive: true })
+    fs.copyFileSync(path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "ping.exe"), fake)
+    const child = Bun.spawn([fake, "-n", "60", "127.0.0.1"], { stdout: "ignore", stderr: "ignore" })
+    try {
+      const before = tree(path.join(home, ".nikcli"))
+      const run = psInstall(home, { RAGU_OLD_PROGRAMS: "ragu-test-old" })
+      expect(run.code).not.toBe(0)
+      expect(run.out).toContain("ragu-test-old")
+      expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+      expect(tree(path.join(home, ".nikcli"))).toEqual(before)
+    } finally {
+      child.kill()
+    }
+  }, 60_000)
+
+  winIt("with RAGU_INSTALL_DIR inside ~/.ragu, the copy is made first (powershell)", () => {
+    const home = fakeHome()
+    const run = psInstall(home, { RAGU_INSTALL_DIR: path.join(home, ".ragu", "bin") })
+    expect(run.code).toBe(0)
+    expect(fs.existsSync(path.join(home, ".ragu", "habits.md"))).toBe(true)
+  }, 60_000)
+
   winIt("copies ~\\.nikcli to ~\\.ragu before it makes ~\\.ragu\\bin, and leaves ~\\.nikcli as it was", () => {
     const home = fakeHome()
     const before = tree(path.join(home, ".nikcli"))

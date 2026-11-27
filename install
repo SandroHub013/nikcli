@@ -217,10 +217,39 @@ INSTALL_DIR=${RAGU_INSTALL_DIR:-$HOME/.ragu/bin}
 # habits.md, remote sessions and plugin files of ~/.nikcli. Copy first, make `bin` after. A copy, never a move: a ragu that
 # is running from ~/.nikcli/bin keeps running. Not copied: `bin` (this installer's own) and `node_modules` (ragu installs
 # its plugin again when it is missing). What ~/.ragu has already is kept; what ~/.nikcli has and it has not is added.
+# Which programs that still write ~/.nikcli are running (nikcli, ADE of before the rename): whatever they write there after
+# the copy would be in a folder ragu ignores. A ragu is not one of them: `ragu upgrade` runs this installer from a running ragu.
+old_programs_running() {
+    local name found=""
+    for name in nikcli ade-desktop ade-test; do
+        if command -v pgrep >/dev/null 2>&1; then
+            pgrep -x "$name" >/dev/null 2>&1 && found="$found $name"
+        elif command -v tasklist >/dev/null 2>&1; then
+            tasklist 2>/dev/null | grep -qi "^$name\.exe" && found="$found $name"
+        fi
+    done
+    printf '%s' "${found# }"
+}
+
 copy_old_home() {
     local old="$HOME/.nikcli" new="$HOME/.ragu"
     [ -d "$old" ] || return 0
-    local tmp="$HOME/.ragu.copying.$$" entry name copied=0
+    local tmp="$HOME/.ragu.copying.$$" entry name copied=0 missing=0
+    # Nothing missing in ~/.ragu: nothing to copy, and nothing to wait for.
+    shopt -s dotglob nullglob
+    for entry in "$old"/*; do
+        name=$(basename "$entry")
+        case "$name" in bin|node_modules) continue ;; esac
+        [ -e "$new/$name" ] || missing=1
+    done
+    shopt -u dotglob nullglob
+    [ "$missing" = 1 ] || return 0
+    local busy
+    busy=$(old_programs_running)
+    if [ -n "$busy" ]; then
+        warn "${busy} is running and still writes ~/.nikcli: close it, then run this installer again (what it writes after the copy would not be read)."
+        return 3
+    fi
     rm -rf "$tmp"
     mkdir -p "$tmp" || return 1
     shopt -s dotglob nullglob
@@ -239,7 +268,7 @@ copy_old_home() {
         mv "$tmp" "$new" || { shopt -u dotglob nullglob; rm -rf "$tmp"; return 1; }
     else
         for entry in "$tmp"/*; do
-            mv "$entry" "$new/$(basename "$entry")" || { shopt -u dotglob nullglob; return 1; }
+            mv "$entry" "$new/$(basename "$entry")" || { shopt -u dotglob nullglob; rm -rf "$tmp"; return 1; }
         done
         rmdir "$tmp" 2>/dev/null || true
     fi
@@ -248,13 +277,20 @@ copy_old_home() {
     return 0
 }
 
-if [ -z "${RAGU_INSTALL_DIR:-}" ]; then
-    if ! copy_old_home; then
-        warn "Could not copy ~/.nikcli to ~/.ragu: nothing was installed. Set RAGU_INSTALL_DIR to install somewhere else."
-        outro "Aborted"
-        exit 1
-    fi
-fi
+# A custom folder inside ~/.ragu makes ~/.ragu just the same, so it copies first too (review L5).
+# (Git Bash writes the same folder as C:/Users/u or /c/Users/u: both are put in one form first.)
+unix_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; else printf '%s' "$1"; fi; }
+home_ragu=$(unix_path "$HOME/.ragu")
+case "$(unix_path "${RAGU_INSTALL_DIR:-$HOME/.ragu/bin}")" in
+    "$home_ragu"|"$home_ragu"/*)
+        copy_old_home && copied_home=0 || copied_home=$?
+        if [ "$copied_home" != 0 ]; then
+            [ "$copied_home" = 3 ] || warn "Could not copy ~/.nikcli to ~/.ragu: nothing was installed. Set RAGU_INSTALL_DIR to install somewhere else."
+            outro "Aborted"
+            exit 1
+        fi
+        ;;
+esac
 mkdir -p "$INSTALL_DIR"
 
 # ────────────────────────────────────────────────────────────────────────────
