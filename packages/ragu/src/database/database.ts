@@ -39,7 +39,11 @@ export namespace Database {
       if (configured === ":memory:" || nodePath.isAbsolute(configured)) return configured
       return nodePath.join(Global.Path.data, configured)
     }
-    return nodePath.join(Global.Path.data, "nikcli.db")
+    // `ragu.db` if it is there; else `nikcli.db`, a database `ragu migrate` has not renamed yet (never a copy of a file
+    // that big); a data folder with neither starts a `ragu.db`.
+    const current = nodePath.join(Global.Path.data, "ragu.db")
+    const old = nodePath.join(Global.Path.data, "nikcli.db")
+    return fs.existsSync(current) || !fs.existsSync(old) ? current : old
   }
 
   /**

@@ -20,6 +20,10 @@ import path from "path"
  *   by a run that died halfway is still found by `--rollback`. A rename that fails undoes the ones before it;
  *   a rename back that fails too is said, folder by folder, and that folder stays moved with its mark.
  * - A folder that has both names is left alone and reported: which one is right is the user's call.
+ * - The database file is renamed too: `nikcli.db` (and its `-wal` and `-shm`) to `ragu.db`, inside the data folder
+ *   wherever that is by then, after the folders and under the same checks; a mark (`DB_MARK`) makes `--rollback`
+ *   rename back only a file this migrate renamed. Both names there: left alone and said. Ragu reads `ragu.db`
+ *   if it exists, else `nikcli.db` (`Database.path`).
  * - `~/.nikcli` stays: its `bin/` is the installed CLI on the PATH; the installer's brief moves it.
  *
  * Undo: `ragu migrate --rollback` (a dry run) and `ragu migrate --rollback --apply` rename back every folder
@@ -33,10 +37,22 @@ export namespace Migrate {
   export type Roots = Record<Kind, string>
 
   export type Status = "move" | "done" | "both" | "none" | "unmarked"
-  export interface Step {
-    readonly kind: Kind
+  /** What a rename moves: one of the folders, or a file of the database (`nikcli.db`, `-wal`, `-shm`). */
+  export type MoveKind = Kind | "db"
+  export interface Move {
+    readonly kind: MoveKind
     readonly from: string
     readonly to: string
+  }
+  /** The database file of the data folder: `nikcli.db` becomes `ragu.db` (its `-wal` and `-shm` go with it). */
+  export interface DbStep {
+    readonly kind: "db"
+    readonly from: string
+    readonly to: string
+    readonly status: Status
+  }
+  export interface Step extends Move {
+    readonly kind: Kind
     readonly status: Status
     /**
      * `--rollback` with both names: the nikcli folder holds only empty folders or files newer than the
@@ -53,9 +69,11 @@ export namespace Migrate {
 
   export interface Report {
     readonly steps: Step[]
+    /** The database file, inside the data folder (a step apart: it is a file, and it is renamed after the folders). */
+    readonly database?: DbStep
     readonly applied: boolean
-    /** The folders under their new name when it returned; after a stop, those it could not put back. */
-    readonly moved: Kind[]
+    /** The folders and the database under their new name when it returned; after a stop, those it could not put back. */
+    readonly moved: MoveKind[]
     readonly blocked?: Blocked
     /** The renames back that failed after a stop: each folder stays moved, with its mark. */
     readonly stuck?: { readonly path: string; readonly reason: string }[]
@@ -80,6 +98,9 @@ export namespace Migrate {
 
   /** The mark migrate leaves in each folder it moves, so `--rollback` moves back only those. */
   export const MARK = "migrated-from-nikcli.json"
+  /** The same for the database, in the data folder: `--rollback` renames back only a `ragu.db` that has it. */
+  export const DB_MARK = "migrated-db-from-nikcli.json"
+  const DB_SUFFIXES = ["", "-wal", "-shm"] as const
   /** The programs that read or write these folders: running, they stop `--apply`. */
   export const PROGRAMS = /^(?:nikcli|ragu|ade-desktop|ade-test)(?:\.exe)?$/i
   /** Said on every run: these versions do not know the ragu folders. */
@@ -139,6 +160,49 @@ export namespace Migrate {
       if (exists(to)) return { kind, from, to, status: "both", fresh: fresh(to, path.join(from, MARK)) }
       return { kind, from, to, status: exists(path.join(from, MARK)) ? "move" : "unmarked" }
     })
+  }
+
+  /**
+   * The database of the data folder as `--apply` finds it: `nikcli.db` where the data folder is now (the nikcli
+   * folder when that one is still to move, else the ragu one), to `ragu.db` in the ragu one.
+   */
+  function databaseForward(steps: Step[]): DbStep {
+    const data = steps.find((step) => step.kind === "data")!
+    const dir = data.status === "move" ? data.from : data.to
+    const from = path.join(dir, "nikcli.db")
+    const to = path.join(data.to, "ragu.db")
+    const status: Status = exists(from)
+      ? exists(path.join(dir, "ragu.db"))
+        ? "both"
+        : "move"
+      : exists(path.join(dir, "ragu.db"))
+        ? "done"
+        : "none"
+    return { kind: "db", from, to, status }
+  }
+
+  /** `--rollback`: `ragu.db` back to `nikcli.db`, in the ragu data folder, when this migrate renamed it (its mark). */
+  function databaseBackward(steps: Step[]): DbStep {
+    const data = steps.find((step) => step.kind === "data")!
+    const from = path.join(data.from, "ragu.db")
+    const to = path.join(data.from, "nikcli.db")
+    if (!exists(from)) return { kind: "db", from, to, status: exists(to) ? "done" : "none" }
+    if (exists(to)) return { kind: "db", from, to, status: "both" }
+    return { kind: "db", from, to, status: exists(path.join(data.from, DB_MARK)) ? "move" : "unmarked" }
+  }
+
+  /** The renames of the database files that are there (after the checkpoint the `-wal` and `-shm` are usually gone). */
+  function databaseMoves(step: DbStep, back: boolean): Move[] {
+    const [fromName, toName] = back ? ["ragu.db", "nikcli.db"] : ["nikcli.db", "ragu.db"]
+    const now = path.dirname(step.from)
+    const toDir = path.dirname(step.to)
+    // Forward, they are renamed after the data folder: from the folder it will be in then. Back, before it.
+    const fromDir = back ? now : toDir
+    return DB_SUFFIXES.filter((suffix) => exists(path.join(now, fromName + suffix))).map((suffix) => ({
+      kind: "db" as const,
+      from: path.join(fromDir, fromName + suffix),
+      to: path.join(toDir, toName + suffix),
+    }))
   }
 
   /** `dir` holds only folders and files no older than the migrate that left `mark`. */
@@ -315,17 +379,17 @@ export namespace Migrate {
    * ones before it back, and says which could not be.
    */
   async function renameAll(
-    steps: Step[],
+    steps: Move[],
     deps: Deps,
     hooks: {
       check(): Promise<Blocked | undefined>
       /** Before a rename. */
-      prepare?(step: Step): void
+      prepare?(step: Move): void
       /** After a rename that did not happen, or was undone. */
-      unprepare?(step: Step): void
+      unprepare?(step: Move): void
     },
   ) {
-    const done: Step[] = []
+    const done: Move[] = []
     const stop = async (blocked: Blocked) => {
       const stuck: { path: string; reason: string }[] = []
       for (const back of done.toReversed()) {
@@ -354,8 +418,14 @@ export namespace Migrate {
     return { blocked: undefined, moved: done, stuck: [] }
   }
 
+  /** The database files wherever they may be: in either data folder, under either name. */
+  function databaseFiles(roots: Roots) {
+    const names = [path.join(OLD, "nikcli.db"), path.join(NEW, "nikcli.db"), path.join(NEW, "ragu.db")]
+    return names.flatMap((name) => DB_SUFFIXES.map((suffix) => path.join(roots.data, name) + suffix))
+  }
+
   /** What stops `--apply`: a program running, a live service, a process holding the db, or not knowing. */
-  function liveCheck(roots: Roots, deps: Deps, db: string) {
+  function liveCheck(roots: Roots, deps: Deps) {
     return async (): Promise<Blocked | undefined> => {
       const services = liveServices(path.join(roots.state, OLD), deps).concat(liveServices(path.join(roots.state, NEW), deps))
       if (services.length > 0) return { reason: "a ragu service is running: stop it (ragu service stop), and close ADE", pids: services }
@@ -367,76 +437,89 @@ export namespace Migrate {
           reason: `close these first, they read and write the folders: ${running.map((proc) => `${proc.name} (${proc.pid})`).join(", ")}`,
           pids: running.map((proc) => proc.pid),
         }
-      const holders = await deps.livePids([db, `${db}-wal`, `${db}-shm`])
-      if (!holders) return { reason: `cannot tell whether ${db} is open (lsof did not answer and there is no /proc)` }
-      if (holders.length > 0) return { reason: `${db} is open in another process: close ragu, nikcli and ADE`, pids: holders }
+      const holders = await deps.livePids(databaseFiles(roots))
+      if (!holders) return { reason: "cannot tell whether the database is open (lsof did not answer and there is no /proc)" }
+      if (holders.length > 0) return { reason: "the database (nikcli.db or ragu.db) is open in another process: close ragu, nikcli and ADE", pids: holders }
       return undefined
     }
   }
 
-  const kinds = (steps: Step[]) => steps.map((step) => step.kind)
+  const kinds = (steps: Move[]) => [...new Set(steps.map((step) => step.kind))]
 
   export async function run(input: { roots: Roots; apply: boolean; deps?: Partial<Deps> }): Promise<Report> {
     const deps = { ...defaults(), ...input.deps }
     const warnings = [OLD_PROGRAMS]
     const steps = forward(input.roots)
+    const database = databaseForward(steps)
     const moves = steps.filter((step) => step.status === "move")
-    const db = path.join(input.roots.data, OLD, "nikcli.db")
-    const check = liveCheck(input.roots, deps, db)
+    const check = liveCheck(input.roots, deps)
     const blocked = await check()
-    if (blocked) return { steps, applied: false, moved: [], blocked, warnings }
-    if (!input.apply || moves.length === 0) return { steps, applied: false, moved: [], warnings }
+    if (blocked) return { steps, database, applied: false, moved: [], blocked, warnings }
+    if (!input.apply || (moves.length === 0 && database.status !== "move"))
+      return { steps, database, applied: false, moved: [], warnings }
 
-    const busy = checkpoint(db)
-    if (busy) return { steps, applied: false, moved: [], blocked: { reason: busy }, warnings }
-    const saved = backup(input.roots, steps, deps.now())
-    const mark = (step: Step) => path.join(step.from, MARK)
-    const result = await renameAll(moves, deps, {
+    const busy = checkpoint(database.from)
+    if (busy) return { steps, database, applied: false, moved: [], blocked: { reason: busy }, warnings }
+    // The backup is of what the folders' rename carries along: with only the database to rename there is none.
+    const saved = moves.length > 0 ? backup(input.roots, steps, deps.now()) : undefined
+    const dbMark = path.join(path.dirname(database.to), DB_MARK)
+    const mark = (step: Move) => (step.kind === "db" ? dbMark : path.join(step.from, MARK))
+    const result = await renameAll([...moves, ...(database.status === "move" ? databaseMoves(database, false) : [])], deps, {
       check,
       prepare: (step) => fs.writeFileSync(mark(step), JSON.stringify({ from: step.from, at: deps.now().toISOString() })),
       unprepare: (step) => fs.rmSync(mark(step), { force: true }),
     })
     const data = steps.find((step) => step.kind === "data")!
-    const backupAt = path.join(data.status !== "move" || result.moved.includes(data) ? data.to : data.from, saved)
+    const backupAt = saved
+      ? path.join(data.status !== "move" || result.moved.some((moved) => moved.kind === "data") ? data.to : data.from, saved)
+      : undefined
     if (result.blocked)
       return {
         steps,
+        database,
         applied: false,
         moved: kinds(result.moved),
         blocked: result.blocked,
         ...(result.stuck.length ? { stuck: result.stuck } : {}),
-        backup: backupAt,
+        ...(backupAt ? { backup: backupAt } : {}),
         warnings,
       }
-    return { steps, applied: true, moved: kinds(result.moved), backup: backupAt, warnings }
+    return { steps, database, applied: true, moved: kinds(result.moved), ...(backupAt ? { backup: backupAt } : {}), warnings }
   }
 
   export async function rollback(input: { roots: Roots; apply: boolean; deps?: Partial<Deps> }): Promise<Report> {
     const deps = { ...defaults(), ...input.deps }
     const warnings = [OLD_PROGRAMS]
     const steps = backward(input.roots)
+    const database = databaseBackward(steps)
     const moves = steps.filter((step) => step.status === "move")
-    const check = liveCheck(input.roots, deps, path.join(input.roots.data, NEW, "nikcli.db"))
+    const check = liveCheck(input.roots, deps)
     const blocked = await check()
-    if (blocked) return { steps, applied: false, moved: [], blocked, warnings }
-    if (!input.apply || moves.length === 0) return { steps, applied: false, moved: [], warnings }
+    if (blocked) return { steps, database, applied: false, moved: [], blocked, warnings }
+    if (!input.apply || (moves.length === 0 && database.status !== "move"))
+      return { steps, database, applied: false, moved: [], warnings }
 
-    // The marks stay until every folder is back, so a stop leaves each one where a later rollback finds it.
-    const result = await renameAll(moves, deps, { check })
+    // The database goes back first, while its folder is still the ragu one. The marks stay until every folder is
+    // back, so a stop leaves each one where a later rollback finds it.
+    const busy = database.status === "move" ? checkpoint(database.from) : undefined
+    if (busy) return { steps, database, applied: false, moved: [], blocked: { reason: busy }, warnings }
+    const result = await renameAll([...(database.status === "move" ? databaseMoves(database, true) : []), ...moves], deps, { check })
     if (result.blocked)
       return {
         steps,
+        database,
         applied: false,
         moved: kinds(result.moved),
         blocked: result.blocked,
         ...(result.stuck.length ? { stuck: result.stuck } : {}),
         warnings,
       }
+    if (database.status === "move") fs.rmSync(path.join(path.dirname(database.from), DB_MARK), { force: true })
     // Back under nikcli, the marks go; so does one a run that died left in a folder it never renamed.
     for (const kind of KINDS) {
       const old = path.join(input.roots[kind], OLD)
       if (!exists(path.join(input.roots[kind], NEW))) fs.rmSync(path.join(old, MARK), { force: true })
     }
-    return { steps, applied: true, moved: kinds(result.moved), warnings }
+    return { steps, database, applied: true, moved: kinds(result.moved), warnings }
   }
 }

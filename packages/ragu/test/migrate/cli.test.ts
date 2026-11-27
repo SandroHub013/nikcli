@@ -89,6 +89,24 @@ describe("ragu migrate, the command", () => {
     expect(fs.existsSync(path.join(local, "ragu"))).toBe(false)
   }, 120_000)
 
+  test("the database is a line of its own: nikcli.db to ragu.db, said in the dry run, done by --apply, undone by --rollback", () => {
+    const { home, local } = fakeHome()
+    fs.writeFileSync(path.join(local, "nikcli", "nikcli.db"), "")
+    const dry = cli(home, [])
+    expect(dry.out).toMatch(/db\s+.*nikcli\.db → .*ragu\.db: will move/)
+    expect(fs.existsSync(path.join(local, "nikcli", "nikcli.db"))).toBe(true)
+
+    const applied = cli(home, ["--apply"])
+    expect([applied.code, applied.out]).toEqual([0, expect.stringMatching(/db\s+.*ragu\.db: moved/)])
+    expect(fs.existsSync(path.join(local, "ragu", "ragu.db"))).toBe(true)
+    expect(fs.existsSync(path.join(local, "ragu", "nikcli.db"))).toBe(false)
+
+    const undone = cli(home, ["--rollback", "--apply"])
+    expect(undone.code).toBe(0)
+    expect(fs.existsSync(path.join(local, "nikcli", "nikcli.db"))).toBe(true)
+    expect(fs.existsSync(path.join(local, "nikcli", "ragu.db"))).toBe(false)
+  }, 120_000)
+
   test("--apply with ADE running stops, names it, and moves nothing", () => {
     const { home } = fakeHome()
     const before = print(home)

@@ -47,6 +47,11 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
           ` check it, move it aside by hand, then run ragu migrate --rollback --apply again`,
       )
   }
+  const db = report.database
+  if (db && db.status !== "none") {
+    const say = report.moved.includes("db") ? "moved" : db.status === "move" && apply ? "not moved" : SAY[db.status]
+    out(`  ${db.kind.padEnd(7)} ${db.from} → ${db.to}: ${say}`)
+  }
   for (const warning of report.warnings) out(`note: ${warning}`)
   if (report.backup)
     out(`  backup of auth.json and the configs: ${report.backup} (it holds secrets: delete it once you have checked)`)
@@ -63,7 +68,7 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     if (failed) process.exit(1)
     return
   }
-  if (!apply && report.steps.some((step) => step.status === "move"))
+  if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move"))
     out(`run it again with --apply to ${back ? "rename them back" : "move them"}; undo with: ragu migrate --rollback --apply`)
   if (report.applied && !back) out("done. To undo: ragu migrate --rollback --apply")
 })
