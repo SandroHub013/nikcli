@@ -510,7 +510,11 @@ export namespace Migrate {
     const result = await renameAll([...moves, ...(database.status === "move" ? databaseMoves(database, false) : [])], deps, {
       check,
       prepare: (step) => fs.writeFileSync(mark(step), JSON.stringify({ from: step.from, at: deps.now().toISOString() })),
-      unprepare: (step) => fs.rmSync(mark(step), { force: true }),
+      // The database's mark goes only when no file of it is under the new name (review L2): a -wal that could not be renamed
+      // must not take the mark of a ragu.db that is already renamed, or --rollback would call it "unmarked".
+      unprepare: (step) => {
+        if (step.kind !== "db" || !exists(database.to)) fs.rmSync(mark(step), { force: true })
+      },
     })
     const data = steps.find((step) => step.kind === "data")!
     const backupAt = saved
@@ -577,7 +581,9 @@ export namespace Migrate {
         ...(result.stuck.length ? { stuck: result.stuck } : {}),
         warnings,
       }
-    if (database.status === "move") fs.rmSync(path.join(path.dirname(database.from), DB_MARK), { force: true })
+    // The folder is the nikcli one again by now when it moved back (review L1): the mark is where it went with it.
+    const dataStep = steps.find((step) => step.kind === "data")!
+    if (database.status === "move") fs.rmSync(path.join(dataStep.status === "move" ? dataStep.to : dataStep.from, DB_MARK), { force: true })
     // Back under nikcli, the marks go; so does one a run that died left in a folder it never renamed.
     for (const kind of KINDS) {
       const old = path.join(input.roots[kind], OLD)

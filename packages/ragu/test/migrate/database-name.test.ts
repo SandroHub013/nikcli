@@ -230,3 +230,21 @@ describe("a -wal or -shm left next to the target", () => {
     expect(fs.existsSync(path.join(roots.data, "ragu", "nikcli.db"))).toBe(false)
   })
 })
+
+/*
+ * Review L1: after a full --rollback (the data folder and the database together) the mark of the database was left in the
+ * nikcli folder, and a ragu.db made later by ragu itself would have been taken for one migrate renamed.
+ */
+describe("the mark of the database", () => {
+  test("a full rollback leaves no mark behind, so a ragu.db made later is not renamed by a later rollback", async () => {
+    const { root, roots } = home()
+    makeDb(path.join(roots.data, "nikcli", "nikcli.db"))
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    expect(fs.existsSync(path.join(roots.data, "ragu", "migrated-db-from-nikcli.json"))).toBe(true)
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.moved).toEqual(["db", "data", "cache", "config", "state"])
+    expect(rows(path.join(roots.data, "nikcli", "nikcli.db"))).toBe(3)
+    const marks = Object.keys(tree(root)).filter((file) => file.includes("migrated-db-from-nikcli"))
+    expect(marks).toEqual([])
+  })
+})
