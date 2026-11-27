@@ -59,10 +59,19 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
   if (home && home.status !== "none") {
     const names = home.entries.length ? home.entries.join(", ") : "nothing missing"
     const left = home.skipped.length ? `; not copied: ${home.skipped.join(", ")}` : ""
-    const say = home.copied ? "copied" : home.error ? "NOT copied" : home.status === "done" ? "already there" : "will copy"
-    out(`  ${home.kind.padEnd(7)} ${home.from} → ${home.to}: ${say} (${names}${left})`)
+    if (back) {
+      const done = home.removed ? `removed ${home.removed.join(", ") || "nothing"}${home.kept?.length ? `; KEPT, changed since: ${home.kept.join(", ")}` : ""}` : `will remove the copy of ${names}`
+      out(`  ${home.kind.padEnd(7)} ${home.to}: ${done}`)
+    } else {
+      const say = home.copied ? "copied" : home.error ? "NOT copied" : home.status === "done" ? "already there" : "will copy"
+      out(`  ${home.kind.padEnd(7)} ${home.from} → ${home.to}: ${say} (${names}${left})`)
+    }
   }
   for (const file of report.settings ?? []) {
+    if (back) {
+      out(`  settings ${file.to}: ${file.status === "removed" ? "removed (it was the copy)" : file.status === "kept" ? "KEPT, it changed since the copy: it is the one ragu reads" : "will remove (the copy of nikcli.json)"}`)
+      continue
+    }
     const say = file.error
       ? "NOT copied"
       : file.status === "done"
@@ -93,6 +102,8 @@ export default Runtime.handler(Commands.commands["migrate"], async (input) => {
     return
   }
   const homeTodo = report.home?.status === "copy" || report.home?.status === "merge"
+  if (!apply && back && (report.settings?.length || report.home))
+    out("--apply removes only the copies migrate made, and keeps any that changed since")
   if (!apply && (report.steps.some((step) => step.status === "move") || report.database?.status === "move" || homeTodo || report.settings?.some((file) => file.status === "copy")))
     out(`run it again with --apply to ${back ? "rename them back" : "move them"}; undo with: ragu migrate --rollback --apply`)
   if (report.applied && !back) out("done. To undo: ragu migrate --rollback --apply")

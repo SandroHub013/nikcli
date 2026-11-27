@@ -13,7 +13,7 @@ import { parse as parseJsonc, type ParseError } from "jsonc-parser"
  */
 export namespace MigrateSettings {
   /** `copy`: to be made; `done`: made; `ignored`: a ragu config is there already, so the nikcli one is not read. */
-  export type Status = "copy" | "done" | "ignored"
+  export type Status = "copy" | "done" | "ignored" | "removed" | "kept"
 
   export interface Step {
     readonly kind: "settings"
@@ -99,5 +99,39 @@ export namespace MigrateSettings {
       const text = error instanceof Error ? error.message : String(error)
       return fail(code && !text.includes(code) ? `${text} (${code})` : text)
     }
+  }
+
+  /**
+   * `--rollback`: a `ragu.json(c)` beside a `nikcli.json(c)` goes when it has the same bytes, that is when it is still the
+   * copy migrate made. One the user changed since stays and is said: it is the one ragu reads. (A copy that stayed would be
+   * read by every later ragu, and a rule added to `nikcli.json` after the rollback would be ignored: review M1.)
+   */
+  export function undoPlan(places: readonly Place[]): Step[] {
+    const steps: Step[] = []
+    const seen = new Set<string>()
+    for (const place of places) {
+      if (seen.has(place.now) || !exists(place.now)) continue
+      seen.add(place.now)
+      for (const ext of [".json", ".jsonc"]) {
+        const from = path.join(place.now, `nikcli${ext}`)
+        const to = path.join(place.now, `ragu${ext}`)
+        if (exists(from) && exists(to)) steps.push({ kind: "settings", from, to, status: "copy" })
+      }
+    }
+    return steps
+  }
+
+  export function undo(steps: Step[]): Step[] {
+    return steps.map((step) => {
+      try {
+        if (fs.readFileSync(step.from).equals(fs.readFileSync(step.to))) {
+          fs.rmSync(step.to, { force: true })
+          return { ...step, status: "removed" as const }
+        }
+        return { ...step, status: "kept" as const, error: `${step.to} differs from ${step.from} (changed since the copy): kept, it is the one ragu reads` }
+      } catch (error) {
+        return { ...step, status: "kept" as const, error: error instanceof Error ? error.message : String(error) }
+      }
+    })
   }
 }

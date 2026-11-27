@@ -144,12 +144,35 @@ describe("--apply", () => {
 })
 
 describe("--rollback", () => {
-  test("leaves the ragu.json files alone: they are copies, and the old ones never moved", async () => {
+  /*
+   * Review M1: a ragu.json that --rollback left was read by every later ragu, and a rule the user then added to
+   * nikcli.json (a deny, say) was ignored. A copy that is still what migrate made goes; the nikcli.json never moved.
+   */
+  test("removes the ragu.json copies that are still what migrate made, and the old ones stay", async () => {
+    const { roots, home } = machine()
+    // The config folder is a nikcli one here: migrate renames it, and the rollback renames it back.
+    fs.renameSync(path.join(roots.config, "ragu"), path.join(roots.config, "nikcli"))
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    const dry = await Migrate.rollback({ roots, apply: false, deps: quiet })
+    expect(dry.settings?.every((step) => step.status === "copy")).toBe(true)
+    expect(fs.existsSync(path.join(home, "ragu.json"))).toBe(true)
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.settings?.map((step) => step.status).sort()).toEqual(["removed", "removed"])
+    expect(fs.existsSync(path.join(home, "ragu.json"))).toBe(false)
+    expect(fs.existsSync(path.join(home, "nikcli.json"))).toBe(true)
+    // The config folder is the nikcli one again, with its own nikcli.json only.
+    expect(fs.existsSync(path.join(roots.config, "nikcli", "ragu.json"))).toBe(false)
+    expect(fs.readFileSync(path.join(roots.config, "nikcli", "nikcli.json"), "utf8")).toBe(CONFIG)
+  })
+
+  test("a ragu.json the user changed since is kept, and said", async () => {
     const { roots, home } = machine()
     await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.writeFileSync(path.join(home, "ragu.json"), '{"model":"changed-after"}')
     const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
-    expect(back.settings).toBeUndefined()
-    expect(fs.existsSync(path.join(home, "ragu.json"))).toBe(true)
-    expect(fs.existsSync(path.join(home, "nikcli.json"))).toBe(true)
+    const step = back.settings!.find((one) => one.to === path.join(home, "ragu.json"))!
+    expect(step.status).toBe("kept")
+    expect(step.error).toContain("differs")
+    expect(fs.readFileSync(path.join(home, "ragu.json"), "utf8")).toBe('{"model":"changed-after"}')
   })
 })

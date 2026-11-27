@@ -560,21 +560,36 @@ export namespace Migrate {
     const steps = backward(input.roots)
     const database = databaseBackward(steps)
     const moves = steps.filter((step) => step.status === "move")
+    // The copies migrate made (review M1): the ragu.json files that are still what it copied, and ~/.ragu when it holds only
+    // what migrate copied. Seen where the folders are now; looked at again once the config folder is the nikcli one.
+    const undoPlaces = (after: boolean): MigrateSettings.Place[] => {
+      const config = steps.find((step) => step.kind === "config")!
+      // The config folder is the ragu one until it is renamed back. When it is not (no mark, or a nikcli one beside it) the ragu
+      // one stays the user's, and its ragu.json with it: only a folder that goes back to nikcli loses its copy.
+      const dirs = config.status === "move" ? [after ? config.to : config.from] : []
+      const here = input.roots.home
+      const list = [...dirs, ...(here ? [here, path.join(here, ".ragu")] : []), ...(input.roots.extra ?? [])]
+      return list.map((now) => ({ now, final: now }))
+    }
+    const settingsUndo = MigrateSettings.undoPlan(undoPlaces(false))
+    const homeUndo = input.roots.home ? MigrateHome.undoPlan(input.roots.home) : undefined
+    const undoes = { ...(settingsUndo.length ? { settings: settingsUndo } : {}), ...(homeUndo ? { home: homeUndo } : {}) }
     const check = liveCheck(input.roots, deps)
     const blocked = await check()
-    if (blocked) return { steps, database, applied: false, moved: [], blocked, warnings }
-    if (!input.apply || (moves.length === 0 && database.status !== "move"))
-      return { steps, database, applied: false, moved: [], warnings }
+    if (blocked) return { steps, database, ...undoes, applied: false, moved: [], blocked, warnings }
+    if (!input.apply || (moves.length === 0 && database.status !== "move" && !settingsUndo.length && !homeUndo))
+      return { steps, database, ...undoes, applied: false, moved: [], warnings }
 
     // The database goes back first, while its folder is still the ragu one. The marks stay until every folder is
     // back, so a stop leaves each one where a later rollback finds it.
     const busy = database.status === "move" ? checkpoint(database.from) : undefined
-    if (busy) return { steps, database, applied: false, moved: [], blocked: { reason: busy }, warnings }
+    if (busy) return { steps, database, ...undoes, applied: false, moved: [], blocked: { reason: busy }, warnings }
     const result = await renameAll([...(database.status === "move" ? databaseMoves(database, true) : []), ...moves], deps, { check })
     if (result.blocked)
       return {
         steps,
         database,
+        ...undoes,
         applied: false,
         moved: kinds(result.moved),
         blocked: result.blocked,
@@ -589,6 +604,20 @@ export namespace Migrate {
       const old = path.join(input.roots[kind], OLD)
       if (!exists(path.join(input.roots[kind], NEW))) fs.rmSync(path.join(old, MARK), { force: true })
     }
-    return { steps, database, applied: true, moved: kinds(result.moved), warnings }
+    // The copies last, once the folders are back: each ragu.json is compared with the nikcli.json beside it.
+    const settingsDone = MigrateSettings.undo(MigrateSettings.undoPlan(undoPlaces(true)))
+    for (const step of settingsDone) if (step.status === "kept") warnings.push(step.error!)
+    const homeNow = input.roots.home ? MigrateHome.undoPlan(input.roots.home) : undefined
+    const homeDone = homeNow ? MigrateHome.undo(homeNow) : undefined
+    if (homeDone?.kept?.length) warnings.push(`${homeDone.to} kept: ${homeDone.kept.join(", ")} changed since migrate copied them`)
+    return {
+      steps,
+      database,
+      ...(settingsDone.length ? { settings: settingsDone } : {}),
+      ...(homeDone ? { home: homeDone } : {}),
+      applied: true,
+      moved: kinds(result.moved),
+      warnings,
+    }
   }
 }

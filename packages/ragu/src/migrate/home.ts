@@ -12,6 +12,9 @@ import path from "path"
  * only adds what `~/.nikcli` gained since.
  */
 export namespace MigrateHome {
+  /** What migrate leaves in `~/.ragu` to say which entries it copied, so `--rollback` removes only those (review M1). */
+  export const MARK = "migrated-from-nikcli.json"
+
   /** Entries of `~/.nikcli` that are not copied. */
   export const SKIPPED = ["bin", "node_modules"] as const
 
@@ -31,6 +34,9 @@ export namespace MigrateHome {
     readonly copied?: string[]
     /** After `--apply`: why the copy failed; `~/.ragu` was not made. */
     readonly error?: string
+    /** After `--rollback --apply`: the entries removed, and those kept because they are no longer what migrate copied. */
+    readonly removed?: string[]
+    readonly kept?: string[]
   }
 
   export function plan(home: string): Plan {
@@ -53,9 +59,16 @@ export namespace MigrateHome {
       fs.rmSync(beside, { recursive: true, force: true })
       fs.mkdirSync(beside)
       for (const name of plan.entries) await copyDir(path.join(plan.from, name), path.join(beside, name))
+      // The mark goes in with the entries: what this run copied, added to what an earlier run copied.
+      const earlier = readMark(path.join(plan.to, MARK))
+      fs.writeFileSync(
+        path.join(beside, MARK),
+        JSON.stringify({ at: new Date().toISOString(), entries: [...new Set([...earlier, ...plan.entries])] }),
+      )
       if (!fs.existsSync(plan.to)) fs.renameSync(beside, plan.to)
       else {
-        for (const name of plan.entries) fs.renameSync(path.join(beside, name), path.join(plan.to, name))
+        fs.rmSync(path.join(plan.to, MARK), { force: true })
+        for (const name of [...plan.entries, MARK]) fs.renameSync(path.join(beside, name), path.join(plan.to, name))
         fs.rmdirSync(beside)
       }
       return { ...plan, copied: plan.entries }
@@ -65,5 +78,58 @@ export namespace MigrateHome {
       const text = error instanceof Error ? error.message : String(error)
       return { ...plan, error: code && !text.includes(code) ? `${text} (${code})` : text }
     }
+  }
+
+  function readMark(file: string): string[] {
+    try {
+      const entries = JSON.parse(fs.readFileSync(file, "utf8")).entries
+      return Array.isArray(entries) ? entries.filter((name): name is string => typeof name === "string") : []
+    } catch {
+      return []
+    }
+  }
+
+  /** `a` and `b` are the same file, or the same folders holding the same files with the same bytes. */
+  function same(a: string, b: string): boolean {
+    try {
+      const x = fs.lstatSync(a)
+      const y = fs.lstatSync(b)
+      if (x.isDirectory() !== y.isDirectory()) return false
+      if (!x.isDirectory()) return x.size === y.size && fs.readFileSync(a).equals(fs.readFileSync(b))
+      const names = fs.readdirSync(a).sort()
+      const others = fs.readdirSync(b).sort()
+      return (
+        names.length === others.length &&
+        names.every((name, at) => name === others[at] && same(path.join(a, name), path.join(b, name)))
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * `--rollback`: what a migrate copied into `~/.ragu` (named in its mark) goes where it is still the same as the entry in
+   * `~/.nikcli`; one changed since stays, and so does the folder with its mark. When nothing else is in the folder, it goes.
+   * Without migrate's mark nothing is touched (the installer makes a `~/.ragu` too, with its `bin`). `undefined`: nothing to do.
+   */
+  export function undoPlan(home: string): Plan | undefined {
+    const from = path.join(home, ".nikcli")
+    const to = path.join(home, ".ragu")
+    if (!fs.existsSync(path.join(to, MARK))) return undefined
+    const entries = readMark(path.join(to, MARK)).filter((name) => fs.existsSync(path.join(to, name)))
+    return { kind: "home", from, to, status: "copy", entries, skipped: [] }
+  }
+
+  export function undo(plan: Plan): Plan {
+    const removed: string[] = []
+    const kept: string[] = []
+    for (const name of plan.entries) {
+      if (same(path.join(plan.from, name), path.join(plan.to, name))) {
+        fs.rmSync(path.join(plan.to, name), { recursive: true, force: true })
+        removed.push(name)
+      } else kept.push(name)
+    }
+    if (kept.length === 0 && fs.readdirSync(plan.to).every((name) => name === MARK)) fs.rmSync(plan.to, { recursive: true, force: true })
+    return { ...plan, removed, kept }
   }
 }

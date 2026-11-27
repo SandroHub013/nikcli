@@ -106,7 +106,7 @@ describe("--apply", () => {
     expect(report.home?.copied?.sort()).toEqual(["bun.lock", "habits.md", "package.json", "remote-sessions", "themes"])
     const now = tree(path.join(home, ".ragu"))
     expect(Object.keys(now).sort()).toEqual(
-      ["bun.lock", "habits.md", "package.json", "remote-sessions", "remote-sessions/s1.json", "themes", "themes/mine.json"].sort(),
+      ["bun.lock", "habits.md", "migrated-from-nikcli.json", "package.json", "remote-sessions", "remote-sessions/s1.json", "themes", "themes/mine.json"].sort(),
     )
     expect(now["habits.md"]).toBe(before["habits.md"]!)
     expect(tree(path.join(home, ".nikcli"))).toEqual(before)
@@ -150,12 +150,44 @@ describe("--apply", () => {
 })
 
 describe("--rollback", () => {
-  test("does not touch ~/.ragu: it is a copy, and ragu reads it", async () => {
+  /*
+   * Review M1: what changes in ~/.nikcli after a rollback must not be ignored because a ~/.ragu migrate made still hides it
+   * (rule B). The entries migrate copied go when they are still the same as the ones in ~/.nikcli, and the folder with them
+   * when nothing else is in it; one the user changed since stays, and is said. A ~/.ragu migrate did not make (the
+   * installer's, with no mark) is not touched.
+   */
+  test("removes the entries migrate copied, and the folder when nothing else is in it", async () => {
     const { roots, home } = machine()
     await Migrate.run({ roots, apply: true, deps: quiet })
-    const copy = tree(path.join(home, ".ragu"))
+    expect(fs.existsSync(path.join(home, ".ragu", "migrated-from-nikcli.json"))).toBe(true)
+    const dry = await Migrate.rollback({ roots, apply: false, deps: quiet })
+    expect(dry.home?.status).toBe("copy")
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(true)
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.home?.removed?.sort()).toEqual(["bun.lock", "habits.md", "package.json", "remote-sessions", "themes"])
+    expect(fs.existsSync(path.join(home, ".ragu"))).toBe(false)
+    expect(fs.existsSync(path.join(home, ".nikcli", "habits.md"))).toBe(true)
+  })
+
+  test("an entry changed since is kept, with the folder and the mark, and said", async () => {
+    const { roots, home } = machine()
+    await Migrate.run({ roots, apply: true, deps: quiet })
+    fs.writeFileSync(path.join(home, ".ragu", "habits.md"), "- changed after")
+    const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
+    expect(back.home?.kept).toEqual(["habits.md"])
+    expect(fs.readFileSync(path.join(home, ".ragu", "habits.md"), "utf8")).toBe("- changed after")
+    expect(fs.existsSync(path.join(home, ".ragu", "themes"))).toBe(false)
+    expect(fs.existsSync(path.join(home, ".ragu", "migrated-from-nikcli.json"))).toBe(true)
+  })
+
+  test("a ~/.ragu without migrate's mark (the installer's, with its bin) is not touched", async () => {
+    const { roots, home } = machine()
+    fs.mkdirSync(path.join(home, ".ragu", "bin"), { recursive: true })
+    fs.writeFileSync(path.join(home, ".ragu", "bin", "ragu.exe"), "x")
+    fs.cpSync(path.join(home, ".nikcli", "themes"), path.join(home, ".ragu", "themes"), { recursive: true })
+    const before = tree(path.join(home, ".ragu"))
     const back = await Migrate.rollback({ roots, apply: true, deps: quiet })
     expect(back.home).toBeUndefined()
-    expect(tree(path.join(home, ".ragu"))).toEqual(copy)
+    expect(tree(path.join(home, ".ragu"))).toEqual(before)
   })
 })
