@@ -41,9 +41,9 @@ describe("deferred Windows swap (install.ps1)", () => {
     // installer (or another `ragu upgrade`) before the helper has had a
     // chance, the staged file must be applied instead of re-downloaded.
     expect(ps1).toContain("Applied staged update from")
-    // The heuristic is the upgrade PID: if $env:NIKCLI_UPGRADE_PID points to
+    // The heuristic is the upgrade PID: if $env:RAGU_UPGRADE_PID points to
     // a still-running ragu.exe, leave the staged file alone for the helper.
-    expect(ps1).toContain("if ($env:NIKCLI_UPGRADE_PID)")
+    expect(ps1).toContain("if ($env:RAGU_UPGRADE_PID)")
     expect(ps1).toContain("Get-Process -Id $staleUpgrader")
   })
 
@@ -64,8 +64,8 @@ describe("deferred Windows swap (install.ps1)", () => {
     // The expected version is therefore baked into the helper script at
     // build time via a quoted interpolation, instead of being passed via
     // -Environment / $env:RAGU_VERSION.
-    expect(ps1).toContain("$quotedVersion = $version.Replace(")
-    expect(ps1).not.toContain("-Environment @{ NIKCLI_VERSION = $env:NIKCLI_VERSION }")
+    expect(ps1).toContain("$version.Replace(")
+    expect(ps1).not.toContain("-Environment @{ RAGU_VERSION = $env:RAGU_VERSION }")
   })
 })
 

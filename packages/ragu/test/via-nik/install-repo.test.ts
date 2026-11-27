@@ -17,7 +17,8 @@ describe("the installers download from the fork", () => {
     expect(sh.match(/SandroHub013\/nikcli/g)).toHaveLength(1)
     expect(sh).not.toContain("nikcli/nikcli")
     expect(sh).toContain("https://github.com/${REPO}/releases/download/${release_tag}")
-    expect(sh).toContain("https://api.github.com/repos/${REPO}/releases/latest")
+    // The fixed release `ragu-latest`, never `releases/latest` (which may be an ADE release): see test/release/ragu-release.test.ts.
+    expect(sh).toContain("https://github.com/${REPO}/releases/download/ragu-latest")
   })
 
   test("install.ps1 names the repository once", () => {
