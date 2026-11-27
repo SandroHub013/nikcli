@@ -43,6 +43,8 @@ export function authCandidates(home: string): string[] {
     // without this the copy never found the file there (full review 2026-10-06, sessions). The two below it are older guesses.
     ...inEach((name) => [`${normalizedHome}/.local/share/${name}/auth.json`]),
     ...inEach((name) => [`${normalizedHome}/.config/${name}/auth.json`]),
+    // The home folder: `~/.ragu` (the installers and `ragu migrate` make it) before `~/.nikcli`.
+    `${normalizedHome}/.ragu/auth.json`,
     `${normalizedHome}/.nikcli/auth.json`,
   ]
 }

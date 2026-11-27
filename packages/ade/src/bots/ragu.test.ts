@@ -27,16 +27,16 @@ describe("dove ragu tiene gli agenti", () => {
    * `agent/agent/…`, which ragu's recursive glob still finds — so the
    * mistake is invisible until someone looks at the tree.
    */
-  test("il progetto usa .nikcli, il globale la cartella stessa", () => {
-    expect(agentHome("/p", "project")).toBe("/p/.nikcli")
+  test("il progetto usa .ragu (senza altro), il globale la cartella stessa", () => {
+    expect(agentHome("/p", "project")).toBe("/p/.ragu")
     expect(agentHome("/cfg", "global")).toBe("/cfg")
-    expect(agentDir("/p", "project")).toBe("/p/.nikcli/agent")
+    expect(agentDir("/p", "project")).toBe("/p/.ragu/agent")
     expect(agentDir("/cfg", "global")).toBe("/cfg/agent")
   })
 
   test("la cartella globale segue la convenzione della piattaforma", () => {
-    expect(globalConfigDir("C:/Users/x", "windows")).toBe("C:/Users/x/AppData/Roaming/nikcli")
-    expect(globalConfigDir("/home/x", "posix")).toBe("/home/x/.config/nikcli")
+    expect(globalConfigDir("C:/Users/x", "windows")).toBe("C:/Users/x/AppData/Roaming/ragu")
+    expect(globalConfigDir("/home/x", "posix")).toBe("/home/x/.config/ragu")
   })
 })
 
