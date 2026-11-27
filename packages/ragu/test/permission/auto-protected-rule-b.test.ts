@@ -46,10 +46,19 @@ describe("the sub-trees ragu writes itself are open in the folder in use only", 
       expect([file, AutoMode.isProtectedPath(file, worktree)]).toEqual([file, true])
   })
 
-  test("neither folder yet: the ragu name, where ragu writes them", () => {
+  test("neither folder yet: nothing is open, the first one is made with a review (review G1)", () => {
+    // An exception is for a folder that is there: a `.ragu` made by the model next to a `.nikcli` would make rule B drop
+    // `.nikcli` with its denials, and nothing here can tell that project from one that has neither.
     const worktree = project()
-    expect(AutoMode.isProtectedPath(".ragu/plans/a.md", worktree)).toBe(false)
+    expect(AutoMode.isProtectedPath(".ragu/plans/a.md", worktree)).toBe(true)
     expect(AutoMode.isProtectedPath(".nikcli/plans/a.md", worktree)).toBe(true)
+  })
+
+  test("a worktree that is not a folder with a project (a directory with no git: worktree /) opens nothing", () => {
+    const rule = { permission: "edit", pattern: "*", action: "allow" as const }
+    const where = path.parse(process.cwd()).root
+    expect(AutoMode.isProtectedPath(".ragu/plans/a.md", where)).toBe(true)
+    expect(AutoMode.route({ permission: "edit", pattern: ".ragu/plans/a.md", rule, worktree: where, directory: where })).toBe("classify")
   })
 
   test("a .ragu there: its plans are open", () => {
@@ -58,9 +67,10 @@ describe("the sub-trees ragu writes itself are open in the folder in use only", 
     expect(AutoMode.isProtectedPath(".nikcli/plans/a.md", worktree)).toBe(true)
   })
 
-  test("without a worktree, only the ragu name's (fails closed)", () => {
-    expect(AutoMode.isProtectedPath(".ragu/plans/a.md")).toBe(false)
+  test("without a worktree, neither name's is open (fails closed)", () => {
+    expect(AutoMode.isProtectedPath(".ragu/plans/a.md")).toBe(true)
     expect(AutoMode.isProtectedPath(".nikcli/plans/a.md")).toBe(true)
+    expect(AutoMode.destructiveCategory("edit", [".ragu/plans/a.md"])).toBe("protected-path")
     expect(AutoMode.destructiveCategory("edit", [".nikcli/plans/a.md"])).toBe("protected-path")
   })
 
@@ -70,6 +80,8 @@ describe("the sub-trees ragu writes itself are open in the folder in use only", 
     const route = (pattern: string) => AutoMode.route({ permission: "edit", pattern, rule, worktree, directory: worktree })
     expect(route(".nikcli/plans/a.md")).toBe("allow")
     expect(route(".ragu/plans/a.md")).toBe("classify")
+    // And the stage-1 filter is told: the category is still there (it was lost when the default changed).
+    expect(AutoMode.destructiveCategory("edit", [".ragu/plans/a.md"], worktree)).toBe("protected-path")
   })
 })
 

@@ -1,3 +1,4 @@
+import { existsSync } from "fs"
 import os from "os"
 import path from "path"
 import type { PermissionRuleset } from "./ruleset"
@@ -89,11 +90,14 @@ export namespace AutoMode {
 
   /**
    * Sub-trees of a protected directory that ragu itself writes to: in the dot folder in use only (rule B,
-   * `app-folder.ts`), the ragu name when no worktree says which. Opening `.ragu/plans` in a project that has only
-   * `.nikcli` would let the model create `.ragu`, and from the next load rule B would drop `.nikcli` with its denials.
+   * `app-folder.ts`) and only when that folder is THERE already (`dotFolderInUse` is undefined otherwise: no worktree
+   * says which, or the worktree has neither folder yet). Opening `.ragu/plans` in a project that has only `.nikcli`, or
+   * in one the model cannot be told from one that has neither (a directory with no git), would let the model create
+   * `.ragu`, and from the next load rule B would drop `.nikcli` with its denials (review G1): the first one is made
+   * with a review.
    */
-  export function protectedExceptions(dotFolderInUse: string = DOT_FOLDERS[0]!) {
-    return [`${dotFolderInUse}/.worktrees`, `${dotFolderInUse}/plans`, ".claude/worktrees"]
+  export function protectedExceptions(dotFolderInUse?: string) {
+    return [...(dotFolderInUse ? [`${dotFolderInUse}/.worktrees`, `${dotFolderInUse}/plans`] : []), ".claude/worktrees"]
   }
 
   export const PROTECTED_FILES: ReadonlySet<string> = new Set([
@@ -182,7 +186,8 @@ export namespace AutoMode {
     const parts = segments(file)
     if (parts.length === 0) return false
     if (PROTECTED_FILE_SET.has(parts[parts.length - 1]!)) return true
-    const exceptions = protectedExceptions(worktree ? path.basename(dotFolder(worktree)) : undefined)
+    const inUse = worktree ? dotFolder(worktree) : undefined
+    const exceptions = protectedExceptions(inUse && existsSync(inUse) ? path.basename(inUse) : undefined)
     for (let index = 0; index < parts.length; index++) {
       const rest = parts.slice(index).join("/")
       for (const dir of PROTECTED_DIRECTORIES) {
