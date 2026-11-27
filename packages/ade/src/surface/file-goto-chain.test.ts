@@ -25,6 +25,20 @@ const unused = new Proxy({}, { get: () => () => undefined })
 
 const frames = () => new Promise((resolve) => setTimeout(resolve, 50))
 
+/*
+ * The file pane is a lazy chunk (`lazyComponent`), so how long it takes to be on
+ * screen depends on the machine: a fixed wait for «a few frames» let a second
+ * link arrive before the editor existed, and the first move was lost (CI,
+ * 2026-11-27: `[6, 6]` for `[2, 6, 6]`). Each step waits for what it needs.
+ */
+async function until(done: () => boolean, what: string, capMs = 10_000) {
+  const end = Date.now() + capMs
+  while (!done()) {
+    if (Date.now() > end) throw new Error(`timed out after ${capMs}ms waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 /**
  * One file pane, mounted the way the workbench mounts it: the store written by
  * `writeWorkbench`, the pane renderer, FilePane, Editor. `link` does what
@@ -83,14 +97,20 @@ function mountFile(path: string, fileGoTo?: { line: number; at: number }) {
   })
   return {
     moved,
+    /** The editor is drawn: the lazy chunk has arrived and the text is in. */
+    drawn: () => until(() => host.querySelector("textarea") !== null, "the editor"),
+    /** The editor has moved the cursor `count` times in all. */
+    movedTimes: (count: number) => until(() => moved.length >= count, `cursor move number ${count}`),
     link: async (line: number, at: number) => {
+      const before = moved.length
       setWb((w) => ({ ...updatePane(w, "f1", { fileGoTo: { line, at } }), focusedId: "f1" }))
-      await frames()
+      await until(() => moved.length > before, `the cursor to move for line ${line}`)
     },
     showsText: () => host.querySelector("textarea") !== null,
     toggle: async () => {
+      const before = host.querySelector("textarea") !== null
       host.querySelector<HTMLButtonElement>('[data-slot="pane-view-toggle"]')!.click()
-      await frames()
+      await until(() => (host.querySelector("textarea") !== null) !== before, "the view to switch")
     },
     unmount: () => {
       dispose()
@@ -103,10 +123,13 @@ function mountFile(path: string, fileGoTo?: { line: number; at: number }) {
 test("a second link to an open file moves the editor's cursor to its line", async () => {
   const pane = mountFile("C:/p/x.ts", { line: 2, at: 1 })
   try {
-    await frames()
+    // The first move, from the file opened with its line, before any link.
+    await pane.movedTimes(1)
     await pane.link(4, 2)
     // And the same line again, clicked later: a new goTo too.
     await pane.link(4, 3)
+    // Nothing more moves it: one frame's wait for a late, extra move to show.
+    await frames()
   } finally {
     pane.unmount()
   }
@@ -118,7 +141,7 @@ test("every link with a line turns a markdown preview back to its text, not only
   const pane = mountFile("C:/p/notes.md")
   const seen: boolean[] = []
   try {
-    await frames()
+    await pane.drawn()
     await pane.toggle()
     seen.push(pane.showsText())
     await pane.link(3, 2)
