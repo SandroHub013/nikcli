@@ -46,6 +46,23 @@ describe("the sub-trees ragu writes itself are open in the folder in use only", 
       expect([file, AutoMode.isProtectedPath(file, worktree)]).toEqual([file, true])
   })
 
+  /*
+   * Second pass, N2: the folder in use is the one at the ROOT of the worktree. A `.ragu/plans` further down is another
+   * folder: `sub/.ragu/plans/a.md` would make a `.ragu` in `sub`, which has its own `.nikcli`, and rule B would drop it.
+   */
+  test("the exception is for the root's folder only: deeper, or through a link, it is a protected path", () => {
+    const worktree = project(".ragu", "sub/.nikcli", "link")
+    expect(AutoMode.isProtectedPath(".ragu/plans/a.md", worktree)).toBe(false)
+    expect(AutoMode.isProtectedPath(path.join(worktree, ".ragu", "plans", "a.md"), worktree)).toBe(false)
+    expect(AutoMode.isProtectedPath(".ragu/.worktrees/w/x.ts", worktree)).toBe(false)
+    for (const file of ["sub/.ragu/plans/a.md", "sub/.ragu/.worktrees/w/x.ts", "link/.ragu/plans/a.md", path.join(worktree, "sub", ".ragu", "plans", "a.md")])
+      expect([file, AutoMode.isProtectedPath(file, worktree)]).toEqual([file, true])
+    const rule = { permission: "edit", pattern: "*", action: "allow" as const }
+    expect(AutoMode.route({ permission: "edit", pattern: "sub/.ragu/plans/a.md", rule, worktree, directory: worktree })).toBe("classify")
+    // ragu's own sandbox root of Claude stays open at any depth.
+    expect(AutoMode.isProtectedPath("sub/.claude/worktrees/x/a.ts", worktree)).toBe(false)
+  })
+
   test("neither folder yet: nothing is open, the first one is made with a review (review G1)", () => {
     // An exception is for a folder that is there: a `.ragu` made by the model next to a `.nikcli` would make rule B drop
     // `.nikcli` with its denials, and nothing here can tell that project from one that has neither.

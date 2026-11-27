@@ -187,12 +187,20 @@ export namespace AutoMode {
     if (parts.length === 0) return false
     if (PROTECTED_FILE_SET.has(parts[parts.length - 1]!)) return true
     const inUse = worktree ? dotFolder(worktree) : undefined
-    const exceptions = protectedExceptions(inUse && existsSync(inUse) ? path.basename(inUse) : undefined)
+    const folder = inUse && existsSync(inUse) ? path.basename(inUse) : undefined
+    const exceptions = protectedExceptions(folder)
+    // The dot folder in use is the one at the root of the worktree (second pass, N2): a `.ragu/plans` further down, or through
+    // a link, is another folder, and making a `.ragu` there could hide a `.nikcli` of its own. So what comes before it is
+    // nothing, or the worktree itself (an absolute path).
+    const rootParts = worktree ? segments(worktree) : []
     for (let index = 0; index < parts.length; index++) {
       const rest = parts.slice(index).join("/")
+      const atRoot = index === 0 || (rootParts.length === index && rootParts.every((part, at) => part === parts[at]))
       for (const dir of PROTECTED_DIRECTORIES) {
         if (rest !== dir && !rest.startsWith(dir + "/")) continue
-        const excepted = exceptions.some((exception) => rest === exception || rest.startsWith(exception + "/"))
+        const excepted = exceptions.some(
+          (exception) => (rest === exception || rest.startsWith(exception + "/")) && (atRoot || !(folder && exception.startsWith(folder + "/"))),
+        )
         if (!excepted) return true
       }
     }
