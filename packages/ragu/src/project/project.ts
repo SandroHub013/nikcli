@@ -18,12 +18,13 @@ export namespace Project {
   const log = Log.create({ service: "project" })
 
   /**
-   * The project id is kept in `.git/ragu`; `.git/nikcli` is what a ragu of before the rename wrote, and it is read as a
+   * The project id is kept in `.git/ragu-project-id` (not `.git/ragu`: a branch can be called ragu, and git takes a file of that
+   * name in .git for the ref: review L3); `.git/ragu` and `.git/nikcli` are what earlier builds wrote, read as a
    * fallback, forever: the id is not always recomputed the same when the file is gone (an origin added after it was
    * cached gives another id), so a repo that has only the old file must keep what it says. It is never deleted: it is
    * inside the user's own repository. An id found only in the old file is written to the new one too.
    */
-  const ID_FILES = ["ragu", "nikcli"] as const
+  const ID_FILES = ["ragu-project-id", "ragu", "nikcli"] as const
 
   async function readCachedID(gitDir?: string) {
     if (!gitDir) return undefined
