@@ -153,7 +153,8 @@ export namespace AutoMode {
   }
 
   /**
-   * A path as Windows resolves it: any case, `::$DATA` or any `:stream` after a name dropped, and an 8.3 short
+   * A path as Windows resolves it: any case, `::$DATA` or any `:stream` after a name dropped, the dots and spaces at the
+   * end of a name dropped (`nikcli.json.` is `nikcli.json`), and an 8.3 short
    * name read as the protected name it shortens (the last part may be a file, the others are folders).
    */
   function segments(file: string) {
@@ -161,6 +162,9 @@ export namespace AutoMode {
       .replaceAll("\\", "/")
       .split("/")
       .map((part, index) => (index === 0 && /^[a-z]:$/i.test(part) ? part : part.replace(/:.*$/s, "")).toLowerCase())
+      // Dots and spaces at the end of a name are dropped by Windows (`nikcli.json.` is `nikcli.json`), unless the part is only
+      // dots (`..`). The same as `PermissionRuleset.windowsPathForm`, written here so this file imports no ruleset at run time.
+      .map((part) => (/^\.*$/.test(part) ? part : part.replace(/[. ]+$/, "")))
       .filter((part) => part !== "" && part !== ".")
     return parts.map((part, index) => {
       const names = index === parts.length - 1 ? [...PROTECTED_FILE_NAMES, ...PROTECTED_DIRECTORY_HEADS] : PROTECTED_DIRECTORY_HEADS
