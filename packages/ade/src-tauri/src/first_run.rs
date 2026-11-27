@@ -5,7 +5,7 @@
 //! sets `ADE_TEST_FIRST_RUN` to a comma list and the test build behaves as if these were missing:
 //!
 //! - `no-screenshots`: Windows has not made its Screenshots folder yet (it appears at the first Win+PrintScreen).
-//! - `no-agents`: no agent CLI is installed, `ragu` and `nikcli` included.
+//! - `no-agents`: no agent CLI is installed, `ragu` included.
 //! - `no-voice`: voice is not set up; the voice key is not read (the page side is `src/host/first-run.ts`).
 //! - `all`: the three.
 //!

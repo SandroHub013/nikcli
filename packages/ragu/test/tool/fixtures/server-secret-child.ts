@@ -3,7 +3,6 @@
  * ADE's `ragu serve` gets them. They have to be set before anything reads the flags, which a test in a running
  * `bun test` process cannot arrange. Prints what this process kept, and what each way of starting a child handed on.
  */
-import "@/util/legacy-env-run"
 import { Flag } from "@ragu/util/flag"
 import { createWorkerEnv } from "@/cli/handlers/default"
 import { BashTool } from "@/tool/bash"
