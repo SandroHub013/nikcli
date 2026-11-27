@@ -29,6 +29,8 @@ fn ragu_auth_paths() -> Vec<PathBuf> {
         for stem in crate::app_folder::STEMS {
             paths.push(home.join(".config").join(stem).join("auth.json"));
         }
+        // The home folder: `~/.ragu` (the installers and `ragu migrate` make it) and `~/.nikcli`.
+        paths.push(home.join(".ragu").join("auth.json"));
         paths.push(home.join(".nikcli").join("auth.json"));
     }
     // On Linux the two data folders are one: each path once, in its first place.
@@ -193,10 +195,12 @@ mod tests {
         assert!(!paths.is_empty());
         for path in &paths {
             let folder = path.parent().and_then(|dir| dir.file_name()).and_then(|name| name.to_str());
-            assert!(path.ends_with("auth.json") && matches!(folder, Some("ragu" | "nikcli" | ".nikcli")), "{path:?}");
+            assert!(path.ends_with("auth.json") && matches!(folder, Some("ragu" | "nikcli" | ".ragu" | ".nikcli")), "{path:?}");
         }
         // Both names, in each place: the new one and the one a user who has not migrated still has.
         let named = |stem: &str| paths.iter().filter(|path| path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new(stem))).count();
         assert!(named("ragu") > 0 && named("ragu") == named("nikcli"), "{paths:?}");
+        // The home folders too: `~/.ragu/auth.json` beside `~/.nikcli/auth.json`.
+        assert!(named(".ragu") == 1 && named(".nikcli") == 1, "{paths:?}");
     }
 }
