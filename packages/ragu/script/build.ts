@@ -22,6 +22,9 @@ import { Script, signDarwinBinary } from "@ragu/script"
 const singleFlag = process.argv.includes("--single")
 const skipInstall = process.argv.includes("--skip-install")
 const sourcemapsFlag = process.argv.includes("--sourcemaps")
+// `--target=windows-x64` builds that one target of the list below (`ragu-release.yml` runs one job per target);
+// no flag builds them all. Names: `linux|darwin|windows` - `x64|arm64`, with `-musl` for the musl Linux ones.
+const targetFlag = process.argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length)
 
 // The commit this binary is compiled from, baked in the same way as the version.
 //
@@ -103,7 +106,13 @@ const targets = singleFlag
 
       return true
     })
-  : allTargets
+  : targetFlag
+    ? allTargets.filter(
+        (item) => [item.os === "win32" ? "windows" : item.os, item.arch, item.abi].filter(Boolean).join("-") === targetFlag,
+      )
+    : allTargets
+
+if (targetFlag && targets.length === 0) throw new Error(`--target=${targetFlag} is not one of the build targets`)
 
 await $`rm -rf dist`
 

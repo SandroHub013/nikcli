@@ -1,0 +1,204 @@
+name: ragu-release
+
+# Releases the Ragu Code CLI (`ragu`) from the fork: one archive per target, on the release `ragu-v<version>`, and the same
+# archives on the fixed release `ragu-latest`, which is what `install.ps1` and `install` read.
+#
+# Run by hand only: Actions -> ragu-release -> Run workflow, with the version (for example 1.431.0).
+# No push, schedule or workflow_run trigger. Nothing here runs on its own.
+#
+# Shape of `ade-release.yml`: the release is created as a draft, every target builds and uploads into it, and only when
+# all of them have succeeded is it published. The tag `ragu-v<version>` is made by GitHub when the draft is published, on
+# the commit this run was started from.
+#
+# Names. The tag prefix is `ragu-v`, never `ade-v`: `ade-release.yml` starts on `ade-v*.*.*`, `ade-auto-release.yml` and
+# `packages/ade/script/release-plan.ts` count only `ade-v*` tags, and the updater feed of installed ADE reads the releases
+# whose tag starts with `ade-v` (`packages/ade/src/update/release.ts`). `ragu-v*` and `ragu-latest` are nobody's but this
+# workflow's. Both are published with `--latest=false`: the installers do not use `releases/latest` (it is whichever release
+# came last, and GitHub may call an ADE one the latest). One caution: the installed ADE reads the 30 newest releases of the
+# repository, so many `ragu-v*` releases in a row push the newest `ade-v*` out of that window.
+#
+# Assets, as `packages/ragu/script/build.ts` names them: `ragu-code-<os>-<arch>[-musl]`, `.zip` (`.tar.gz` for Linux), with
+# `<name>/bin/ragu[.exe]` inside, and `SHA256SUMS`. No `-baseline` asset: Bun 1.4 emits one x64 build that is baseline already.
+# `latest.txt` on `ragu-latest` holds the version of the assets next to it, and is uploaded last.
+#
+# Every target is built on Linux, as `publish.yml` does: Bun cross-compiles, and the macOS binaries get an ad-hoc signature
+# from rcodesign. Windows binaries are unsigned (SmartScreen asks), as ADE's setup is.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.431.0 (the tag is ragu-v1.431.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: ragu-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  VERSION: ${{ inputs.version }}
+  TAG: ragu-v${{ inputs.version }}
+
+jobs:
+  draft:
+    if: github.repository == 'SandroHub013/nikcli'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version '$VERSION' is not <major>.<minor>.<patch>"
+            exit 1
+          fi
+
+      - name: Draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+            if [ "$DRAFT" != "true" ]; then
+              echo "release $TAG is already public: a published version is never rebuilt"
+              exit 1
+            fi
+            echo "draft $TAG already exists; builds will upload into it"
+            exit 0
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --latest=false --target "$GITHUB_SHA" \
+            --title "Ragu Code $VERSION" --notes "Ragu Code CLI $VERSION. Install: see README.md (install.ps1 on Windows, install on macOS and Linux)."
+
+  build:
+    needs: draft
+    if: github.repository == 'SandroHub013/nikcli'
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-x64
+          - linux-arm64
+          - linux-x64-musl
+          - linux-arm64-musl
+          - darwin-x64
+          - darwin-arm64
+          - windows-x64
+          - windows-arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup-bun
+
+      # bun 1.4's `--compile` emits darwin binaries whose ad-hoc signature macOS rejects at exec (SIGKILL, "killed: 9").
+      # The build re-signs them (`signDarwinBinary` in packages/script), and this runner has no `codesign`, so rcodesign.
+      - name: Install rcodesign
+        if: startsWith(matrix.target, 'darwin-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/rcodesign.tar.gz \
+            https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/rcodesign.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign /usr/local/bin/rcodesign
+          rcodesign --version
+
+      # RAGU_VERSION and RAGU_CHANNEL=latest: the version is the one asked for (not looked up on npm), and the binary is a
+      # release build, not a `local` one.
+      - name: Build ${{ matrix.target }}
+        working-directory: packages/ragu
+        shell: bash
+        env:
+          RAGU_VERSION: ${{ env.VERSION }}
+          RAGU_CHANNEL: latest
+        run: bun run script/build.ts --target=${{ matrix.target }}
+
+      # `--version` never loads the TUI, which is how 1.226.0 shipped a binary that crashed on every launch: boot it too.
+      # Only the target this runner can execute.
+      - name: Smoke test
+        if: matrix.target == 'linux-x64'
+        working-directory: packages/ragu
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./dist/ragu-code-linux-x64/bin/ragu"
+          OUT="$("$BIN" --version)"
+          echo "ragu --version: $OUT"
+          grep -q "$VERSION" <<<"$OUT" || { echo "the binary does not report $VERSION"; exit 1; }
+          bun run ./script/tui-smoke.ts "$BIN"
+
+      - name: Archive and upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NAME="ragu-code-${{ matrix.target }}"
+          cd packages/ragu/dist
+          case "$NAME" in
+            ragu-code-linux-*)
+              FILE="$NAME.tar.gz"
+              COPYFILE_DISABLE=1 tar --format=ustar --no-xattrs --exclude='._*' --exclude='.DS_Store' -czf "$FILE" "$NAME"
+              ;;
+            *)
+              FILE="$NAME.zip"
+              COPYFILE_DISABLE=1 zip -Xrq "$FILE" "$NAME" -x '*/._*' '*/.DS_Store'
+              ;;
+          esac
+          ls -l "$FILE"
+          gh release upload "$TAG" "$FILE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish:
+    # Only when every target has built (`needs` asks for success of all of them).
+    needs: build
+    if: github.repository == 'SandroHub013/nikcli'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir assets && cd assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'ragu-code-*'
+          # Eight targets, no more and no fewer: a release with a missing archive is worse than none.
+          COUNT="$(find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | wc -l | tr -d '[:space:]')"
+          if [ "$COUNT" != "8" ]; then
+            echo "expected 8 archives on $TAG, found $COUNT"
+            ls -l
+            exit 1
+          fi
+          sha256sum ragu-code-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+
+      # The fixed release the installers read. Created once, as a prerelease that is not `latest`, like `ade-updater`; the
+      # assets are replaced in place, and `latest.txt` goes last so it never names a version whose archives are not all there.
+      - name: Fixed release ragu-latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view ragu-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create ragu-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Ragu Code CLI, newest" --notes "The newest Ragu Code CLI archives, at fixed addresses for install.ps1 and install. Not a release: see the ragu-v* releases."
+          fi
+          cd assets
+          gh release upload ragu-latest ragu-code-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          printf '%s\n' "$VERSION" > latest.txt
+          gh release upload ragu-latest latest.txt --repo "$GITHUB_REPOSITORY" --clobber
