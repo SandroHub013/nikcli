@@ -239,6 +239,9 @@ export const it = {
   "sidebar.menu.newSession": "Nuova sessione",
   "sidebar.menu.openProject": "Apri progetto",
   "sidebar.menu.closeProjectSessions": "Chiudi tutte le sessioni",
+  "sidebar.menu.removeProject": "Togli dai progetti (i file restano)",
+  "sidebar.removed": (name: string) => `«${name}» tolto dai progetti: la cartella è rimasta dov'era.`,
+  "sidebar.removed.undo": "Annulla",
 
   // Panels, grid, palette, empty project
   "pane.tree.stale.short": "solo l'ultimo commit",

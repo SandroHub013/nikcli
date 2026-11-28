@@ -186,6 +186,7 @@ import type { PresetId } from "../session-new/preset"
 import { defaultPaneTitle, titlesOfProject } from "./pane-title"
 import { Sidebar } from "../sidebar"
 import { formatDroppedPaths } from "../sidebar/file-drag"
+import { forgetSpace, restoreSpace } from "../sidebar/forget-space"
 import { IconButton, Notice as NoticeBanner } from "../ui/controls"
 import { SessionGrid } from "../grid/session-grid"
 import { requestRename } from "../grid/rename"
@@ -8762,6 +8763,33 @@ export function Workbench() {
     setNotice(undefined)
   }
 
+  /**
+   * «Togli dai progetti» on a row of the column: that one entry leaves the recents, the folder stays.
+   *
+   * The same check that decides whether the menu offers it runs again here, against the panes and the open project as
+   * they are now: the menu can have been open for a while. Nothing is closed. The notice offers «Annulla», which puts
+   * the entry back where it was; the saved list is written both ways.
+   */
+  const forgetSpaceRow = (id: string) => {
+    const done = forgetSpace(recents(), workspaces(), id, { root: project()?.root, name: project()?.name })
+    if (!done) return
+    setRecents(done.recents)
+    localStorage.setItem("ade.recents", serializeRecents(done.recents))
+    setMissingRoots((set) => withMissing(set, done.entry.root, false))
+    const text = t("sidebar.removed", done.entry.name)
+    report(text, "info")
+    setNoticeAction({
+      text,
+      label: t("sidebar.removed.undo"),
+      run: () => {
+        const back = restoreSpace(recents(), done.entry, done.index)
+        setRecents(back)
+        localStorage.setItem("ade.recents", serializeRecents(back))
+        setNotice(undefined)
+      },
+    })
+  }
+
   /** Switches to a project already in the list, by the name its row carries. */
   const switchProject = async (id: string) => {
     const entry = recents().find((candidate) => candidate.name === id)
@@ -11405,6 +11433,7 @@ export function Workbench() {
           onResumeSession={(id) => void resumeSession(id)}
           onCopySessionId={(id) => void copyToClipboard(id)}
           onCloseProjectSessions={(id) => void closeProjectSessions(id)}
+          onRemoveProject={forgetSpaceRow}
           project={project()}
           searchFiles={hasHost() ? searchProjectFiles : undefined}
           selectedFilePath={selectedFile()}

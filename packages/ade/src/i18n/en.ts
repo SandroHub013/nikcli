@@ -231,6 +231,9 @@ export const en: Messages = {
   "sidebar.menu.newSession": "New session",
   "sidebar.menu.openProject": "Open project",
   "sidebar.menu.closeProjectSessions": "Close all sessions",
+  "sidebar.menu.removeProject": "Remove from projects (files stay)",
+  "sidebar.removed": (name) => `«${name}» removed from the projects: the folder is where it was.`,
+  "sidebar.removed.undo": "Undo",
 
   // Panels, grid, palette, empty project
   "pane.tree.stale.short": "last commit only",
