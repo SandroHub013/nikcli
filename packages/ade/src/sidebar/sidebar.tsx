@@ -73,6 +73,7 @@ import {
 } from "./workspace-tree"
 import { mergeChildren, markDirectoryError } from "./fs-tree"
 import { describeStats, type StatView } from "./system-stats"
+import { canForgetSpace } from "./forget-space"
 import { bindMenu } from "../ui/menu"
 import { Button, IconButton } from "../ui/controls"
 import { t } from "../i18n"
@@ -183,6 +184,11 @@ export interface SidebarProps {
   onCopySessionId?: (id: string) => void
   /** The verbs the right button offers on a project row. */
   onCloseProjectSessions?: (id: string) => void
+  /**
+   * Takes a project row out of the column; the folder is not touched. Offered only where it closes nothing:
+   * no open session, and not the project that is open (`canForgetSpace`).
+   */
+  onRemoveProject?: (id: string) => void
 }
 
 /** What a row carries to the menu: which kind of row, and its id. */
@@ -927,6 +933,12 @@ export function Sidebar(props: SidebarProps) {
           run: () => props.onCloseProjectSessions?.(id),
         })
       }
+      // Last, after its own separator: the one verb of the menu that leaves the column.
+      const workspace = props.workspaces.find((candidate) => candidate.id === id)
+      if (props.onRemoveProject && workspace && canForgetSpace(workspace, openProject())) {
+        if (items.length > 0 && items[items.length - 1].kind !== "separator") items.push({ kind: "separator" })
+        items.push({ kind: "item", label: t("sidebar.menu.removeProject"), run: () => props.onRemoveProject?.(id) })
+      }
     } else {
       if (props.onRenameSession) {
         items.push({ kind: "item", label: t("sidebar.menu.rename"), run: () => props.onRenameSession?.(id) })
@@ -1017,6 +1029,11 @@ export function Sidebar(props: SidebarProps) {
     menu.style.left = `${left}px`
     menu.style.top = `${top}px`
   }
+
+  const openProject = () => ({
+    root: project()?.root ?? props.project?.root,
+    name: project()?.name ?? props.project?.name,
+  })
 
   const isWorkspaceActive = (wsId: string, wsPath?: string, wsName?: string) => {
     const currentRoot = project()?.root ?? props.project?.root

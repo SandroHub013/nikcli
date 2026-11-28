@@ -71,7 +71,7 @@ export function cleanOwnRecentsOnce(
  * list, pointing at the same directory, with two different "last opened"
  * times. A trailing separator did the same.
  */
-function recentKey(root: string): string {
+export function recentKey(root: string): string {
   return normalizePath(root).replace(/\/+$/, "").toLowerCase()
 }
 

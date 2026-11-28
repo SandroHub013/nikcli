@@ -323,3 +323,105 @@ describe("the project row's menu", () => {
     view.cleanup()
   }, 5000)
 })
+
+/*
+ * «Togli dai progetti»: the item that takes one row out of the column. Offered
+ * where taking it out loses nothing and closes nothing: no open session, and
+ * not the project that is open.
+ */
+describe("the project row's «Togli dai progetti»", () => {
+  const SPACES: Workspace[] = [
+    { id: "con-sessioni", name: "con-sessioni", path: "C:/x/con-sessioni", sessions: [{ id: "a1", title: "a", status: "working" }] },
+    { id: "vuoto", name: "vuoto", path: "C:/x/vuoto", sessions: [] },
+    { id: "sparita", name: "sparita", path: "C:/x/sparita", missing: true, sessions: [] },
+    { id: "aperto", name: "aperto", path: "C:/x/aperto", sessions: [] },
+  ]
+  const header = (view: ReturnType<typeof mount>, name: string) =>
+    [...view.host.querySelectorAll('[data-slot="workspace-header"]')].find((element) =>
+      element.textContent?.includes(name),
+    ) as HTMLElement
+
+  test("is the last item, after a separator, on a project with no session", () => {
+    const view = mount(
+      { onNewSession: () => {}, onSelectProject: () => {}, onCloseProjectSessions: () => {}, onRemoveProject: () => {} },
+      SPACES,
+    )
+    rightClick(header(view, "vuoto"))
+    expect(view.labels().at(-1)).toBe(t("sidebar.menu.removeProject"))
+    expect(view.menu()!.querySelectorAll('[role="separator"]')).toHaveLength(2)
+    view.cleanup()
+  }, 5000)
+
+  test("is absent on a project with an open session, where «Chiudi tutte le sessioni» is", () => {
+    const view = mount(
+      { onNewSession: () => {}, onCloseProjectSessions: () => {}, onRemoveProject: () => {} },
+      SPACES,
+    )
+    rightClick(header(view, "con-sessioni"))
+    expect(view.labels()).toContain(t("sidebar.menu.closeProjectSessions"))
+    expect(view.labels()).not.toContain(t("sidebar.menu.removeProject"))
+    view.cleanup()
+  }, 5000)
+
+  test("is absent on the project that is open, even with no session", () => {
+    const view = mount(
+      {
+        onNewSession: () => {},
+        onRemoveProject: () => {},
+        project: { root: "C:/x/aperto", name: "aperto", git: false },
+      },
+      SPACES,
+    )
+    rightClick(header(view, "aperto"))
+    expect(view.labels()).not.toContain(t("sidebar.menu.removeProject"))
+    view.cleanup()
+  }, 5000)
+
+  test("is offered on a «sparita» row, and is the only item a bare one needs", () => {
+    const view = mount({ onRemoveProject: () => {} }, SPACES)
+    rightClick(header(view, "sparita"))
+    expect(view.labels()).toEqual([t("sidebar.menu.removeProject")])
+    view.cleanup()
+  }, 5000)
+
+  test("running it calls the workbench with the row's id and closes the menu", () => {
+    const removed: string[] = []
+    const view = mount({ onRemoveProject: (id) => removed.push(id) }, SPACES)
+    rightClick(header(view, "sparita"))
+    const item = [...view.menu()!.querySelectorAll('[role="menuitem"]')].find(
+      (element) => element.textContent?.trim() === t("sidebar.menu.removeProject"),
+    ) as HTMLElement
+    item.click()
+    expect(removed).toEqual(["sparita"])
+    expect(view.menu()).toBeNull()
+    view.cleanup()
+  }, 5000)
+
+  test("works from the keyboard: Shift+F10 opens the menu that holds it", () => {
+    const removed: string[] = []
+    const view = mount({ onRemoveProject: (id) => removed.push(id) }, SPACES)
+    header(view, "vuoto").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }),
+    )
+    expect(view.labels()).toEqual([t("sidebar.menu.removeProject")])
+    ;(view.menu()!.querySelector('[role="menuitem"]') as HTMLElement).click()
+    expect(removed).toEqual(["vuoto"])
+    view.cleanup()
+  }, 5000)
+
+  test("the Menu key opens it too", () => {
+    const view = mount({ onRemoveProject: () => {} }, SPACES)
+    header(view, "vuoto").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true }),
+    )
+    expect(view.labels()).toEqual([t("sidebar.menu.removeProject")])
+    view.cleanup()
+  }, 5000)
+
+  test("with no callback wired the item is not drawn", () => {
+    const view = mount({ onNewSession: () => {} }, SPACES)
+    rightClick(header(view, "vuoto"))
+    expect(view.labels()).not.toContain(t("sidebar.menu.removeProject"))
+    view.cleanup()
+  }, 5000)
+})
