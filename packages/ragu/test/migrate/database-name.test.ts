@@ -20,12 +20,12 @@ afterAll(() => {
 function home(files: Record<string, string> = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ragu-migrate-db-")))
   made.push(root)
-  const roots: Migrate.Roots = {
+  const roots = {
     data: path.join(root, "Local"),
     cache: path.join(root, "Local", "Cache"),
     config: path.join(root, "Roaming"),
     state: path.join(root, "Local", "State"),
-  }
+  } satisfies Migrate.Roots
   const all: Record<string, string> = {
     "Local/nikcli/storage/session/a.json": "{}",
     "Local/nikcli/auth.json": '{"openrouter":{"key":"finta"}}',

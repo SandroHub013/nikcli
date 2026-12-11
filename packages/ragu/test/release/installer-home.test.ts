@@ -51,7 +51,7 @@ function tree(dir: string): Record<string, string> {
   return out
 }
 
-function cleanEnv(home: string, extra: Record<string, string> = {}) {
+function cleanEnv(home: string, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = { ...(process.env as Record<string, string>) }
   for (const key of Object.keys(env)) if (/^(RAGU_|NIKCLI_|XDG_)/.test(key)) delete env[key]
   return { ...env, HOME: home.replaceAll("\\", "/"), USERPROFILE: home, ...extra }
