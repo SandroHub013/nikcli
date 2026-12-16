@@ -67,8 +67,14 @@ const USERNAME: &str = "ragu";
 /// `permission/next.ts`): set by `--auto`, `--yolo` and
 /// `--dangerously-skip-permissions`, and inherited by ADE from any terminal
 /// that had them. With either one the chat's permission rules would not count,
-/// and the chat would not know.
-const AUTO_APPROVE: [&str; 2] = ["RAGU_AUTO_APPROVE", "RAGU_DANGEROUSLY_SKIP_PERMISSIONS"];
+/// and the chat would not know. The `NIKCLI_` names stay: an older Ragu
+/// copies every inherited `NIKCLI_X` to `RAGU_X` at start.
+const AUTO_APPROVE: [&str; 4] = [
+    "RAGU_AUTO_APPROVE",
+    "RAGU_DANGEROUSLY_SKIP_PERMISSIONS",
+    "NIKCLI_AUTO_APPROVE",
+    "NIKCLI_DANGEROUSLY_SKIP_PERMISSIONS",
+];
 
 /// The small model ADE's server gets when the user has not chosen one.
 ///
@@ -1143,7 +1149,12 @@ mod tests {
             .filter(|(_, value)| value.is_none())
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
-        for name in ["RAGU_AUTO_APPROVE", "RAGU_DANGEROUSLY_SKIP_PERMISSIONS"] {
+        for name in [
+            "RAGU_AUTO_APPROVE",
+            "RAGU_DANGEROUSLY_SKIP_PERMISSIONS",
+            "NIKCLI_AUTO_APPROVE",
+            "NIKCLI_DANGEROUSLY_SKIP_PERMISSIONS",
+        ] {
             assert!(removed.contains(&name.to_string()), "{name} {removed:?}");
         }
     }
@@ -1416,6 +1427,8 @@ mod tests {
             .collect();
         assert!(removed.contains(&"RAGU_AUTO_APPROVE".to_string()), "{removed:?}");
         assert!(removed.contains(&"RAGU_DANGEROUSLY_SKIP_PERMISSIONS".to_string()), "{removed:?}");
+        assert!(removed.contains(&"NIKCLI_AUTO_APPROVE".to_string()), "{removed:?}");
+        assert!(removed.contains(&"NIKCLI_DANGEROUSLY_SKIP_PERMISSIONS".to_string()), "{removed:?}");
     }
 
     #[test]
