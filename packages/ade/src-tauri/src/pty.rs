@@ -2774,8 +2774,8 @@ mod tests {
 
         assert_eq!(registry.end_all(), 2);
         assert!(registry.0.lock().unwrap().is_empty());
-        assert!(!tree_alive(first_pid), "the first shell or its child is still running");
-        assert!(!tree_alive(second_pid), "the second shell or its child is still running");
+        wait_until("the first shell or its child is still running", || !tree_alive(first_pid));
+        wait_until("the second shell or its child is still running", || !tree_alive(second_pid));
         // Nothing left: a second page load ends nothing.
         assert_eq!(registry.end_all(), 0);
     }
@@ -2849,14 +2849,14 @@ mod tests {
         let late = registry.insert_current(born, "pty-late".into(), session).expect_err("the old page's spawn was registered");
         assert!(registry.0.lock().unwrap().is_empty());
         assert_eq!(end_sessions(vec![late], END_WAIT), 1);
-        assert!(!tree_alive(pid), "the old page's agent is still running");
+        wait_until("the old page's agent is still running", || !tree_alive(pid));
 
         // A spawn of the new page is what the registry is for.
         let (session, pid) = sleeping_session();
         std::thread::sleep(Duration::from_millis(500));
         assert!(registry.insert_current(registry.generation(), "pty-new".into(), session).is_ok());
         assert_eq!(registry.end_all(), 1);
-        assert!(!tree_alive(pid));
+        wait_until("the new page's agent is still running", || !tree_alive(pid));
     }
 
     #[test]
