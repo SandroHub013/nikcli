@@ -34,7 +34,7 @@ const fakeHost = {
   },
   homeDir: async () => undefined,
   readDir: async (directory: string) => {
-    if (!/\.nikcli[\\/]agent$/.test(directory)) throw new Error("no such directory")
+    if (!/\.ragu[\\/]agent$/.test(directory)) throw new Error("no such directory")
     return Object.keys(botFiles).map((name) => ({ name, path: `${directory}/${name}`, is_dir: false, size: 1, modified_ms: 0 }))
   },
   readTextFile: async (path: string) => {

@@ -50,7 +50,7 @@ const host: RuntimeHost = {
 }
 
 const files = {
-  "C:/repo/.nikcli/tui.json": JSON.stringify({ plugin: ["./p.js"] }),
+  "C:/repo/.ragu/tui.json": JSON.stringify({ plugin: ["./p.js"] }),
   "C:/repo/p.js": "",
 }
 

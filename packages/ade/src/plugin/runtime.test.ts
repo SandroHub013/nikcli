@@ -79,7 +79,7 @@ describe("the runtime", () => {
     const { host } = recordingHost()
     const runtime = createAdePluginRuntime({
       host,
-      io: io({ "C:/repo/.nikcli/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
+      io: io({ "C:/repo/.ragu/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
       load: async () => ({
         default: Plugin.define({
           id: "from.disk",
@@ -102,7 +102,7 @@ describe("the runtime", () => {
     let asked: string[] = []
     const runtime = createAdePluginRuntime({
       host,
-      io: io({ "C:/repo/.nikcli/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
+      io: io({ "C:/repo/.ragu/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
       load: async () => {
         imported = true
         return {}
@@ -128,7 +128,7 @@ describe("the runtime", () => {
     const runtime = createAdePluginRuntime({
       host,
       io: io({
-        "C:/repo/.nikcli/tui.json": JSON.stringify({ plugin: [["./p.js", { token: "abc" }]] }),
+        "C:/repo/.ragu/tui.json": JSON.stringify({ plugin: [["./p.js", { token: "abc" }]] }),
         "C:/repo/p.js": "",
       }),
       load: async () => ({
@@ -155,7 +155,7 @@ describe("the runtime", () => {
     const runtime = createAdePluginRuntime({
       host,
       io: io({
-        "C:/repo/.nikcli/tui.json": configWith("./gone.js", "./plain.js", "./boom.js"),
+        "C:/repo/.ragu/tui.json": configWith("./gone.js", "./plain.js", "./boom.js"),
         "C:/repo/plain.js": "",
         "C:/repo/boom.js": "",
       }),
@@ -207,7 +207,7 @@ describe("the runtime", () => {
           },
         }),
       ],
-      io: io({ "C:/repo/.nikcli/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
+      io: io({ "C:/repo/.ragu/tui.json": configWith("./p.js"), "C:/repo/p.js": "" }),
       load: async () => ({
         default: Plugin.define({
           id: "same.id",
@@ -244,9 +244,9 @@ describe("the runtime", () => {
     const runtime = createAdePluginRuntime({
       host,
       io: io({
-        "C:/a/.nikcli/tui.json": configWith("./p.js"),
+        "C:/a/.ragu/tui.json": configWith("./p.js"),
         "C:/a/p.js": "",
-        "C:/b/.nikcli/tui.json": JSON.stringify({}),
+        "C:/b/.ragu/tui.json": JSON.stringify({}),
       }),
       load: async () => ({
         default: Plugin.define({
@@ -274,7 +274,7 @@ describe("the runtime", () => {
     const { host } = recordingHost()
     const runtime = createAdePluginRuntime({
       host,
-      io: io({ "C:/repo/.nikcli/tui.json": configWith("./p.js", "ragu-plugin-foo"), "C:/repo/p.js": "" }),
+      io: io({ "C:/repo/.ragu/tui.json": configWith("./p.js", "ragu-plugin-foo"), "C:/repo/p.js": "" }),
     })
     await runtime.start("C:/repo")
     expect(runtime.registry.commands()).toHaveLength(0)

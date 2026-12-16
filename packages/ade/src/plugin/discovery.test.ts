@@ -247,7 +247,7 @@ describe("discoverPlugins", () => {
     const found = await discoverPlugins(
       "C:/repo",
       io({
-        "C:/repo/.nikcli/tui.json": config(["./good.js", "./missing.js", "ragu-plugin-foo"]),
+        "C:/repo/.ragu/tui.json": config(["./good.js", "./missing.js", "ragu-plugin-foo"]),
         "C:/repo/good.js": "",
       }),
     )
@@ -262,7 +262,19 @@ describe("discoverPlugins", () => {
   test("the config path is the one the TUI already writes", async () => {
     const found = await discoverPlugins(
       "C:/repo",
-      io({ "C:/repo/.nikcli/tui.json": config(["./a.js"]), "C:/repo/a.js": "" }),
+      io({ "C:/repo/.ragu/tui.json": config(["./a.js"]), "C:/repo/a.js": "" }),
+    )
+    expect(found.resolved).toHaveLength(1)
+  })
+
+  test("a project that still has only a .nikcli folder is read from there", async () => {
+    const found = await discoverPlugins(
+      "C:/repo",
+      io({
+        "C:/repo/.nikcli": "",
+        "C:/repo/.nikcli/tui.json": config(["./a.js"]),
+        "C:/repo/a.js": "",
+      }),
     )
     expect(found.resolved).toHaveLength(1)
   })
